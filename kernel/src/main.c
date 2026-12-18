@@ -100,7 +100,7 @@ static void self_test_memory(void) {
 }
 
 static void shell(void) {
-    char line[128];
+    char line[256];
     size_t len = 0;
     kprintf("\nEscribe algo y pulsa Intro:\n> ");
     for (;;) {
@@ -115,12 +115,18 @@ static void shell(void) {
             len = 0;
         } else if (c == '\b') {
             if (len > 0) {
-                len--;
+                /* Borrar un carácter entero: en UTF-8, la ñ o la á ocupan dos bytes. */
+                while (len > 0 && ((uint8_t)line[len - 1] & 0xc0) == 0x80) {
+                    len--;
+                }
+                if (len > 0) {
+                    len--;
+                }
                 kprintf("\b \b");
             }
-        } else if (len + 1 < sizeof(line) && c >= ' ') {
+        } else if (len + 1 < sizeof(line) && ((uint8_t)c >= ' ')) {
             line[len++] = c;
-            kprintf("%c", c);
+            console_putc(c);
         }
     }
 }
@@ -191,6 +197,7 @@ void kmain(void) {
         kpanic("el temporizador no avanza (%lu pulsos)", elapsed);
     }
     kprintf("Temporizador: OK (%lu Hz)\n", (uint64_t)TIMER_HZ);
+    kprintf("Teclado: %s\n", keyboard_layout_name());
     kprintf("MONE: arranque completo\n");
 
     shell();

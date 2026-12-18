@@ -7,7 +7,7 @@ El plan completo (arquitectura, etapas, herramientas, licencia y comparación co
 ## Estado
 
 - **Hito 1 completado:** el kernel arranca con el cargador Limine tanto con BIOS como con UEFI.
-- **Etapa 3, primera parte:** tablas del procesador (GDT, TSS, IDT), excepciones con informe de error, memoria física, tablas de páginas propias, montículo del kernel (`kmalloc`), ACPI, APIC local y de E/S, temporizador a 100 Hz y teclado PS/2. Al arrancar muestra una línea de comandos que repite lo que se escribe.
+- **Etapa 3, primera parte:** tablas del procesador (GDT, TSS, IDT), excepciones con informe de error, memoria física, tablas de páginas propias, montículo del kernel (`kmalloc`), ACPI, APIC local y de E/S, temporizador a 100 Hz y teclado PS/2 en distribución latinoamericana. Al arrancar muestra una línea de comandos que repite lo que se escribe.
 
 Siguiente paso: hilos, planificador, procesos en modo usuario y llamadas al sistema.
 
@@ -26,10 +26,10 @@ make deps      # descarga Limine, limine-protocol y flanterm
 make           # compila el kernel y crea build/mone.iso
 make run-bios  # arranca en QEMU con BIOS
 make run-uefi  # arranca en QEMU con UEFI
-make test      # arranca con BIOS, UEFI y 4 CPU/4 GiB y prueba el teclado
+make test      # arranca con BIOS, UEFI y 4 CPU/4 GiB y prueba el teclado (ñ, tilde y @)
 ```
 
-La ISO `build/mone.iso` también se puede grabar en un USB para probar en una PC real, aunque por ahora solo muestra la información de arranque y repite lo que se escribe. El teclado usa la distribución de EE. UU.
+La ISO `build/mone.iso` también se puede grabar en un USB para probar en una PC real, aunque por ahora solo muestra la información de arranque y repite lo que se escribe. El teclado usa la distribución latinoamericana (ñ, tildes y AltGr).
 
 ## Estructura
 

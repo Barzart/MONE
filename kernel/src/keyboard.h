@@ -3,11 +3,17 @@
 #ifndef MONE_KEYBOARD_H
 #define MONE_KEYBOARD_H
 
-#include <stdbool.h>
+enum keyboard_layout {
+    KEYBOARD_LAYOUT_LATAM, /* Español de Latinoamérica (predeterminada). */
+    KEYBOARD_LAYOUT_US,    /* Inglés de EE. UU. */
+};
 
 void keyboard_init(void);
+void keyboard_set_layout(enum keyboard_layout layout);
+const char *keyboard_layout_name(void);
 
-/* Devuelve el siguiente carácter tecleado, o 0 si no hay ninguno. */
+/* Devuelve el siguiente byte del texto tecleado (UTF-8), o 0 si no hay ninguno.
+ * Letras como ñ o á llegan como dos bytes seguidos. */
 char keyboard_read_char(void);
 
 #endif

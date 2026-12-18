@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include "apic.h"
 #include "cpu.h"
@@ -10,60 +11,198 @@
 #define PS2_STATUS  0x64
 #define PS2_COMMAND 0x64
 
-#define BUFFER_SIZE 128
+#define BUFFER_SIZE 256
+#define KEYS        0x59
+
+/* Teclas muertas: no escriben nada hasta la tecla siguiente (´ + e = é). */
+#define DEAD_ACUTE     "\x01"
+#define DEAD_DIAERESIS "\x02"
+
+struct layout {
+    const char *name;
+    const char *normal[KEYS];
+    const char *shift[KEYS];
+    const char *altgr[KEYS];
+    /* Teclas a las que afecta Bloq Mayús (las letras). */
+    bool letter[KEYS];
+};
+
+/* Códigos del juego 1 comunes a ambas distribuciones: letras, espacio, Intro... */
+#define COMMON_NORMAL \
+    [0x01] = "\x1b", [0x0e] = "\b", [0x0f] = "\t", [0x1c] = "\n", [0x39] = " ", \
+    [0x10] = "q", [0x11] = "w", [0x12] = "e", [0x13] = "r", [0x14] = "t", \
+    [0x15] = "y", [0x16] = "u", [0x17] = "i", [0x18] = "o", [0x19] = "p", \
+    [0x1e] = "a", [0x1f] = "s", [0x20] = "d", [0x21] = "f", [0x22] = "g", \
+    [0x23] = "h", [0x24] = "j", [0x25] = "k", [0x26] = "l", \
+    [0x2c] = "z", [0x2d] = "x", [0x2e] = "c", [0x2f] = "v", [0x30] = "b", \
+    [0x31] = "n", [0x32] = "m", [0x37] = "*", \
+    [0x02] = "1", [0x03] = "2", [0x04] = "3", [0x05] = "4", [0x06] = "5", \
+    [0x07] = "6", [0x08] = "7", [0x09] = "8", [0x0a] = "9", [0x0b] = "0"
+
+#define COMMON_SHIFT \
+    [0x01] = "\x1b", [0x0e] = "\b", [0x0f] = "\t", [0x1c] = "\n", [0x39] = " ", \
+    [0x10] = "Q", [0x11] = "W", [0x12] = "E", [0x13] = "R", [0x14] = "T", \
+    [0x15] = "Y", [0x16] = "U", [0x17] = "I", [0x18] = "O", [0x19] = "P", \
+    [0x1e] = "A", [0x1f] = "S", [0x20] = "D", [0x21] = "F", [0x22] = "G", \
+    [0x23] = "H", [0x24] = "J", [0x25] = "K", [0x26] = "L", \
+    [0x2c] = "Z", [0x2d] = "X", [0x2e] = "C", [0x2f] = "V", [0x30] = "B", \
+    [0x31] = "N", [0x32] = "M", [0x37] = "*"
+
+#define COMMON_LETTERS \
+    [0x10] = true, [0x11] = true, [0x12] = true, [0x13] = true, [0x14] = true, \
+    [0x15] = true, [0x16] = true, [0x17] = true, [0x18] = true, [0x19] = true, \
+    [0x1e] = true, [0x1f] = true, [0x20] = true, [0x21] = true, [0x22] = true, \
+    [0x23] = true, [0x24] = true, [0x25] = true, [0x26] = true, \
+    [0x2c] = true, [0x2d] = true, [0x2e] = true, [0x2f] = true, [0x30] = true, \
+    [0x31] = true, [0x32] = true
+
+static const struct layout latam = {
+    .name = "espanol de Latinoamerica",
+    .normal = {
+        COMMON_NORMAL,
+        [0x0c] = "'", [0x0d] = "¿", [0x1a] = DEAD_ACUTE, [0x1b] = "+",
+        [0x27] = "ñ", [0x28] = "{", [0x29] = "|", [0x2b] = "}",
+        [0x33] = ",", [0x34] = ".", [0x35] = "-", [0x56] = "<",
+    },
+    .shift = {
+        COMMON_SHIFT,
+        [0x02] = "!", [0x03] = "\"", [0x04] = "#", [0x05] = "$", [0x06] = "%",
+        [0x07] = "&", [0x08] = "/", [0x09] = "(", [0x0a] = ")", [0x0b] = "=",
+        [0x0c] = "?", [0x0d] = "¡", [0x1a] = DEAD_DIAERESIS, [0x1b] = "*",
+        [0x27] = "Ñ", [0x28] = "[", [0x29] = "°", [0x2b] = "]",
+        [0x33] = ";", [0x34] = ":", [0x35] = "_", [0x56] = ">",
+    },
+    .altgr = {
+        [0x10] = "@", [0x0c] = "\\", [0x1b] = "~", [0x28] = "^", [0x2b] = "`",
+        [0x29] = "¬",
+    },
+    .letter = { COMMON_LETTERS, [0x27] = true },
+};
+
+static const struct layout us = {
+    .name = "ingles de EE. UU.",
+    .normal = {
+        COMMON_NORMAL,
+        [0x0c] = "-", [0x0d] = "=", [0x1a] = "[", [0x1b] = "]",
+        [0x27] = ";", [0x28] = "'", [0x29] = "`", [0x2b] = "\\",
+        [0x33] = ",", [0x34] = ".", [0x35] = "/", [0x56] = "\\",
+    },
+    .shift = {
+        COMMON_SHIFT,
+        [0x02] = "!", [0x03] = "@", [0x04] = "#", [0x05] = "$", [0x06] = "%",
+        [0x07] = "^", [0x08] = "&", [0x09] = "*", [0x0a] = "(", [0x0b] = ")",
+        [0x0c] = "_", [0x0d] = "+", [0x1a] = "{", [0x1b] = "}",
+        [0x27] = ":", [0x28] = "\"", [0x29] = "~", [0x2b] = "|",
+        [0x33] = "<", [0x34] = ">", [0x35] = "?", [0x56] = "|",
+    },
+    .altgr = { 0 },
+    .letter = { COMMON_LETTERS },
+};
+
+/* Vocales con tilde o diéresis, en el mismo orden que "aeiouAEIOU". */
+static const char *const acute[10] = { "á", "é", "í", "ó", "ú", "Á", "É", "Í", "Ó", "Ú" };
+static const char *const diaeresis[10] = { "ä", "ë", "ï", "ö", "ü", "Ä", "Ë", "Ï", "Ö", "Ü" };
+
+static const struct layout *current = &latam;
 
 static volatile char buffer[BUFFER_SIZE];
 static volatile uint32_t head, tail;
-static bool shift, caps_lock;
+static bool shift, caps_lock, altgr, extended;
+static char dead; /* 0, o el primer byte de DEAD_ACUTE / DEAD_DIAERESIS. */
 
-/* Distribución de EE. UU., juego de códigos 1. Las distribuciones de otros
- * idiomas (incluida la española) se añadirán como tablas aparte. */
-static const char normal_map[0x3a] = {
-    0, 27, '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '=', '\b',
-    '\t', 'q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p', '[', ']', '\n',
-    0, 'a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', ';', '\'', '`',
-    0, '\\', 'z', 'x', 'c', 'v', 'b', 'n', 'm', ',', '.', '/', 0,
-    '*', 0, ' ',
-};
-
-static const char shift_map[0x3a] = {
-    0, 27, '!', '@', '#', '$', '%', '^', '&', '*', '(', ')', '_', '+', '\b',
-    '\t', 'Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P', '{', '}', '\n',
-    0, 'A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', ':', '"', '~',
-    0, '|', 'Z', 'X', 'C', 'V', 'B', 'N', 'M', '<', '>', '?', 0,
-    '*', 0, ' ',
-};
-
-static void push(char c) {
-    uint32_t next = (head + 1) % BUFFER_SIZE;
-    if (next != tail) {
-        buffer[head] = c;
+static void push_text(const char *s) {
+    for (; *s != '\0'; s++) {
+        uint32_t next = (head + 1) % BUFFER_SIZE;
+        if (next == tail) {
+            return;
+        }
+        buffer[head] = *s;
         head = next;
     }
+}
+
+static void type_text(const char *s) {
+    if (s[0] == DEAD_ACUTE[0] || s[0] == DEAD_DIAERESIS[0]) {
+        if (dead != 0) {
+            /* Dos teclas muertas seguidas: escribir la primera tal cual. */
+            push_text(dead == DEAD_ACUTE[0] ? "´" : "¨");
+        }
+        dead = s[0];
+        return;
+    }
+    if (dead != 0) {
+        const char *const *table = dead == DEAD_ACUTE[0] ? acute : diaeresis;
+        const char *vowels = "aeiouAEIOU";
+        char d = dead;
+        dead = 0;
+        if (s[1] == '\0') {
+            for (int i = 0; i < 10; i++) {
+                if (s[0] == vowels[i]) {
+                    push_text(table[i]);
+                    return;
+                }
+            }
+        }
+        push_text(d == DEAD_ACUTE[0] ? "´" : "¨");
+        if (s[0] == ' ') {
+            return; /* Tecla muerta + espacio = el acento solo. */
+        }
+    }
+    push_text(s);
 }
 
 static void on_key(struct interrupt_frame *frame) {
     (void)frame;
     uint8_t code = inb(PS2_DATA);
 
-    switch (code) {
-    case 0x2a: case 0x36: shift = true; return;   /* Mayúsculas pulsada. */
-    case 0xaa: case 0xb6: shift = false; return;  /* Mayúsculas soltada. */
-    case 0x3a: caps_lock = !caps_lock; return;    /* Bloq Mayús. */
-    default: break;
+    if (code == 0xe0) {
+        extended = true;
+        return;
     }
-    if (code & 0x80 || code >= sizeof(normal_map)) {
-        return; /* Tecla soltada o sin carácter. */
+    bool ext = extended;
+    extended = false;
+    bool released = (code & 0x80) != 0;
+    uint8_t key = code & 0x7f;
+
+    if (ext) {
+        if (key == 0x38) {
+            altgr = !released; /* Alt derecha = AltGr. */
+        } else if (key == 0x1c && !released) {
+            type_text("\n"); /* Intro del teclado numérico. */
+        } else if (key == 0x35 && !released) {
+            type_text("/");
+        }
+        /* Flechas y demás teclas extendidas: más adelante. */
+        return;
     }
 
-    char c = shift ? shift_map[code] : normal_map[code];
-    if (caps_lock && c >= 'a' && c <= 'z') {
-        c = (char)(c - 'a' + 'A');
-    } else if (caps_lock && c >= 'A' && c <= 'Z') {
-        c = (char)(c - 'A' + 'a');
+    if (key == 0x2a || key == 0x36) {
+        shift = !released;
+        return;
     }
-    if (c != 0) {
-        push(c);
+    if (released) {
+        return;
+    }
+    if (key == 0x3a) {
+        caps_lock = !caps_lock;
+        return;
+    }
+    if (key >= KEYS) {
+        return;
+    }
+
+    const char *text;
+    if (altgr) {
+        text = current->altgr[key];
+    } else {
+        bool upper = shift;
+        if (caps_lock && current->letter[key]) {
+            upper = !upper;
+        }
+        text = upper ? current->shift[key] : current->normal[key];
+    }
+    if (text != NULL) {
+        type_text(text);
     }
 }
 
@@ -109,6 +248,14 @@ void keyboard_init(void) {
 
     interrupt_register(VECTOR_KEYBOARD, on_key);
     ioapic_route_irq(1, VECTOR_KEYBOARD);
+}
+
+void keyboard_set_layout(enum keyboard_layout layout) {
+    current = layout == KEYBOARD_LAYOUT_US ? &us : &latam;
+}
+
+const char *keyboard_layout_name(void) {
+    return current->name;
 }
 
 char keyboard_read_char(void) {
