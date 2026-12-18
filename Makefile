@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Construcción de MONE.
 #
 #   make deps       descarga Limine, limine-protocol y flanterm
@@ -33,7 +34,8 @@ SRCS := \
     $(wildcard kernel/src/*.c) \
     deps/flanterm/src/flanterm.c \
     deps/flanterm/src/flanterm_backends/fb.c
-OBJS := $(patsubst %.c,$(BUILD)/obj/%.o,$(SRCS))
+ASMS := $(wildcard kernel/src/*.S)
+OBJS := $(patsubst %.c,$(BUILD)/obj/%.o,$(SRCS)) $(patsubst %.S,$(BUILD)/obj/%.o,$(ASMS))
 
 .PHONY: all deps run-bios run-uefi test clean
 
@@ -44,7 +46,13 @@ deps:
 
 $(BUILD)/obj/%.o: %.c
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
+
+$(BUILD)/obj/%.o: %.S
+	@mkdir -p $(dir $@)
+	$(CC) --target=x86_64-unknown-elf -c $< -o $@
+
+-include $(OBJS:.o=.d)
 
 $(KERNEL): $(OBJS) kernel/linker.ld
 	$(LD) $(LDFLAGS) $(OBJS) -o $@

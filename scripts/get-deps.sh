@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Descarga las dependencias externas de MONE en versiones fijas.
 # - Limine (cargador de arranque BIOS y UEFI), binarios oficiales.
 # - limine-protocol (cabecera limine.h).

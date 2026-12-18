@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Script de enlace del kernel de MONE (x86-64, protocolo Limine). */
 OUTPUT_FORMAT(elf64-x86-64)
 ENTRY(kmain)
@@ -14,22 +15,32 @@ SECTIONS
 {
     /* El protocolo Limine carga el kernel en los 2 GiB superiores. */
     . = 0xffffffff80000000;
+    __kernel_start = .;
 
     .limine_requests : {
         KEEP(*(.limine_requests_start))
         KEEP(*(.limine_requests))
         KEEP(*(.limine_requests_end))
     } :limine_requests
+    __requests_end = .;
 
     . = ALIGN(CONSTANT(MAXPAGESIZE));
+    __text_start = .;
     .text : { *(.text .text.*) } :text
+    __text_end = .;
 
     . = ALIGN(CONSTANT(MAXPAGESIZE));
+    __rodata_start = .;
     .rodata : { *(.rodata .rodata.*) } :rodata
+    __rodata_end = .;
 
     . = ALIGN(CONSTANT(MAXPAGESIZE));
+    __data_start = .;
     .data : { *(.data .data.*) } :data
     .bss  : { *(.bss .bss.*) *(COMMON) } :data
+    __data_end = .;
+
+    __kernel_end = .;
 
     /DISCARD/ : { *(.eh_frame*) *(.note .note.*) }
 }
