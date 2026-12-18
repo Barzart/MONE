@@ -1,0 +1,37 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Memoria virtual: tablas de páginas propias de MONE (paginación de 4 niveles). */
+#ifndef MONE_VMM_H
+#define MONE_VMM_H
+
+#include <stdint.h>
+
+struct limine_memmap_response;
+
+#define VMM_WRITE    (1ULL << 1)
+#define VMM_USER     (1ULL << 2)
+#define VMM_NO_EXEC  (1ULL << 63)
+
+/* Tipos de caché, según la tabla PAT que deja Limine. */
+enum vmm_cache {
+    VMM_CACHE_WRITE_BACK,     /* Memoria normal. */
+    VMM_CACHE_WRITE_COMBINE,  /* Pantalla. */
+    VMM_CACHE_UNCACHED,       /* Registros de dispositivos. */
+};
+
+/* Crea las tablas del kernel y pasa a usarlas. */
+void vmm_init(struct limine_memmap_response *memmap,
+              uint64_t kernel_phys, uint64_t kernel_virt,
+              uint64_t fb_virt, uint64_t fb_size);
+
+/* Asocia una página virtual a una física en las tablas del kernel. */
+void vmm_map_page(uint64_t virt, uint64_t phys, uint64_t flags, enum vmm_cache cache);
+void vmm_unmap_page(uint64_t virt);
+
+/* Asegura que [phys, phys+size) se ve en el mapa directo con la caché indicada.
+ * Devuelve la dirección virtual. Sirve para tablas ACPI y registros de dispositivos. */
+void *vmm_map_physical(uint64_t phys, uint64_t size, enum vmm_cache cache);
+
+/* Traduce una dirección virtual a física, o 0 si no está asociada. */
+uint64_t vmm_translate(uint64_t virt);
+
+#endif

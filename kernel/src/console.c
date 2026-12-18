@@ -1,0 +1,160 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#include <stddef.h>
+#include <stdint.h>
+#include <limine.h>
+#include <flanterm.h>
+#include <flanterm_backends/fb.h>
+#include "console.h"
+#include "cpu.h"
+#include "serial.h"
+
+static struct flanterm_context *term;
+
+bool console_init_framebuffer(struct limine_framebuffer *fb) {
+    if (fb == NULL || fb->bpp != 32) {
+        return false;
+    }
+    term = flanterm_fb_init(
+        NULL, NULL,
+        fb->address, fb->width, fb->height, fb->pitch,
+        fb->red_mask_size, fb->red_mask_shift,
+        fb->green_mask_size, fb->green_mask_shift,
+        fb->blue_mask_size, fb->blue_mask_shift,
+        NULL,
+        NULL, NULL,
+        NULL, NULL,
+        NULL, NULL,
+        NULL, 0, 0, 1,
+        0, 0,
+        16,
+        FLANTERM_FB_ROTATE_0,
+        true
+    );
+    return term != NULL;
+}
+
+void console_putc(char c) {
+    if (c == '\n') {
+        serial_putc('\r');
+    }
+    serial_putc(c);
+    if (term != NULL) {
+        /* La terminal necesita "\r\n" para volver al inicio de la línea. */
+        if (c == '\n') {
+            flanterm_write(term, "\r", 1);
+        }
+        flanterm_write(term, &c, 1);
+    }
+}
+
+void console_write(const char *s) {
+    for (; *s != '\0'; s++) {
+        console_putc(*s);
+    }
+}
+
+static void print_unsigned(uint64_t value, unsigned base, bool upper, int width, char pad) {
+    const char *digits = upper ? "0123456789ABCDEF" : "0123456789abcdef";
+    char buf[32];
+    int len = 0;
+    do {
+        buf[len++] = digits[value % base];
+        value /= base;
+    } while (value != 0);
+    for (int i = len; i < width; i++) {
+        console_putc(pad);
+    }
+    while (len > 0) {
+        console_putc(buf[--len]);
+    }
+}
+
+void kvprintf(const char *fmt, va_list args) {
+    for (; *fmt != '\0'; fmt++) {
+        if (*fmt != '%') {
+            console_putc(*fmt);
+            continue;
+        }
+        fmt++;
+
+        char pad = ' ';
+        if (*fmt == '0') {
+            pad = '0';
+            fmt++;
+        }
+        int width = 0;
+        while (*fmt >= '0' && *fmt <= '9') {
+            width = width * 10 + (*fmt - '0');
+            fmt++;
+        }
+        int longs = 0;
+        while (*fmt == 'l' || *fmt == 'z') {
+            longs++;
+            fmt++;
+        }
+
+        switch (*fmt) {
+        case 's': {
+            const char *s = va_arg(args, const char *);
+            console_write(s != NULL ? s : "(null)");
+            break;
+        }
+        case 'c':
+            console_putc((char)va_arg(args, int));
+            break;
+        case 'd':
+        case 'i': {
+            int64_t v = longs > 0 ? va_arg(args, int64_t) : va_arg(args, int);
+            if (v < 0) {
+                console_putc('-');
+                print_unsigned((uint64_t)(-(v + 1)) + 1, 10, false, width > 0 ? width - 1 : 0, pad);
+            } else {
+                print_unsigned((uint64_t)v, 10, false, width, pad);
+            }
+            break;
+        }
+        case 'u': {
+            uint64_t v = longs > 0 ? va_arg(args, uint64_t) : va_arg(args, unsigned);
+            print_unsigned(v, 10, false, width, pad);
+            break;
+        }
+        case 'x':
+        case 'X': {
+            uint64_t v = longs > 0 ? va_arg(args, uint64_t) : va_arg(args, unsigned);
+            print_unsigned(v, 16, *fmt == 'X', width, pad);
+            break;
+        }
+        case 'p':
+            console_write("0x");
+            print_unsigned((uint64_t)va_arg(args, void *), 16, false, 16, '0');
+            break;
+        case '%':
+            console_putc('%');
+            break;
+        case '\0':
+            return;
+        default:
+            console_putc('%');
+            console_putc(*fmt);
+            break;
+        }
+    }
+}
+
+void kprintf(const char *fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    kvprintf(fmt, args);
+    va_end(args);
+}
+
+void kpanic(const char *fmt, ...) {
+    cpu_disable_interrupts();
+    console_write("\nPANICO DEL KERNEL: ");
+    va_list args;
+    va_start(args, fmt);
+    kvprintf(fmt, args);
+    va_end(args);
+    console_write("\nEl sistema se ha detenido.\n");
+    cpu_halt_forever();
+}

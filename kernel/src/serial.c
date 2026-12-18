@@ -1,17 +1,9 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 #include <stdint.h>
+#include "cpu.h"
 #include "serial.h"
 
 #define COM1 0x3f8
-
-static inline void outb(uint16_t port, uint8_t value) {
-    __asm__ volatile ("outb %0, %1" : : "a"(value), "Nd"(port));
-}
-
-static inline uint8_t inb(uint16_t port) {
-    uint8_t value;
-    __asm__ volatile ("inb %1, %0" : "=a"(value) : "Nd"(port));
-    return value;
-}
 
 void serial_init(void) {
     outb(COM1 + 1, 0x00); /* Sin interrupciones. */
@@ -23,7 +15,7 @@ void serial_init(void) {
     outb(COM1 + 4, 0x03); /* DTR y RTS. */
 }
 
-static void serial_putc(char c) {
+void serial_putc(char c) {
     while ((inb(COM1 + 5) & 0x20) == 0) {
         /* Esperar a que el transmisor esté libre. */
     }

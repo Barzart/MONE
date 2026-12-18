@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Funciones de memoria que el compilador puede necesitar en un kernel sin libc. */
 #include <stddef.h>
 #include <stdint.h>
