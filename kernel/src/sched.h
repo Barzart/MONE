@@ -1,0 +1,58 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Hilos del kernel y planificador por turnos con expropiación. */
+#ifndef MONE_SCHED_H
+#define MONE_SCHED_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+enum thread_state {
+    THREAD_READY,
+    THREAD_RUNNING,
+    THREAD_SLEEPING,
+    THREAD_DEAD,
+};
+
+struct process;
+
+struct thread {
+    uint64_t rsp;          /* Pila del kernel guardada al cambiar de hilo. */
+    void *kstack;          /* Memoria de la pila del kernel (NULL en el hilo de arranque). */
+    uint64_t kstack_top;
+    int id;
+    enum thread_state state;
+    char name[32];
+    uint64_t wake_tick;
+    struct process *process; /* NULL si es un hilo del kernel. */
+    struct thread *next;     /* Lista de todos los hilos. */
+};
+
+/* Datos por procesador que usa la entrada de las llamadas al sistema (vía GS). */
+struct cpu_local {
+    uint64_t kernel_stack; /* %gs:0 */
+    uint64_t user_stack;   /* %gs:8 */
+};
+
+typedef void (*thread_entry)(void *arg);
+
+/* Convierte el flujo de arranque en el primer hilo y crea el hilo ocioso. */
+void sched_init(void);
+
+struct thread *thread_create(const char *name, thread_entry entry, void *arg, struct process *process);
+struct thread *thread_current(void);
+
+/* Cede el procesador a otro hilo listo. */
+void thread_yield(void);
+void thread_sleep_ms(uint64_t ms);
+__attribute__((noreturn)) void thread_exit(void);
+
+/* Lo llama el temporizador en cada pulso: despierta hilos y reparte turnos. */
+void sched_tick(uint64_t now);
+
+/* Recorre los hilos (para el comando ps). */
+struct thread *sched_threads(void);
+
+/* Cambios de contexto realizados desde el arranque. */
+uint64_t sched_switches(void);
+
+#endif

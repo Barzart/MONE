@@ -63,8 +63,8 @@ static uint64_t *next_table(uint64_t *table, uint64_t index, bool create) {
     return phys_to_virt(phys);
 }
 
-static void map_4k(uint64_t virt, uint64_t phys, uint64_t flags, enum vmm_cache cache) {
-    uint64_t *pdpt = next_table(pml4, (virt >> 39) & 0x1ff, true);
+static void map_4k(uint64_t *root, uint64_t virt, uint64_t phys, uint64_t flags, enum vmm_cache cache) {
+    uint64_t *pdpt = next_table(root, (virt >> 39) & 0x1ff, true);
     uint64_t *pd = next_table(pdpt, (virt >> 30) & 0x1ff, true);
     uint64_t *pt = next_table(pd, (virt >> 21) & 0x1ff, true);
     if (pt == NULL) {
@@ -81,7 +81,7 @@ static void map_2m(uint64_t virt, uint64_t phys, uint64_t flags, enum vmm_cache 
     if ((pd[index] & PTE_PRESENT) && !(pd[index] & PTE_HUGE)) {
         /* Ya hay una tabla de 4 KiB aquí: mapear página a página. */
         for (uint64_t off = 0; off < HUGE_PAGE_SIZE; off += PAGE_SIZE) {
-            map_4k(virt + off, phys + off, flags, cache);
+            map_4k(pml4, virt + off, phys + off, flags, cache);
         }
         return;
     }
@@ -100,7 +100,7 @@ static void map_range(uint64_t virt, uint64_t phys, uint64_t size, uint64_t flag
             phys += HUGE_PAGE_SIZE;
             virt += HUGE_PAGE_SIZE;
         } else {
-            map_4k(virt, phys, flags, cache);
+            map_4k(pml4, virt, phys, flags, cache);
             phys += PAGE_SIZE;
             virt += PAGE_SIZE;
         }
@@ -112,7 +112,7 @@ static void map_kernel_section(char *start, char *end, uint64_t kernel_phys,
     uint64_t s = (uint64_t)start & ~(PAGE_SIZE - 1);
     uint64_t e = ((uint64_t)end + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
     for (uint64_t v = s; v < e; v += PAGE_SIZE) {
-        map_4k(v, v - kernel_virt + kernel_phys, flags, VMM_CACHE_WRITE_BACK);
+        map_4k(pml4, v, v - kernel_virt + kernel_phys, flags, VMM_CACHE_WRITE_BACK);
     }
 }
 
@@ -124,6 +124,14 @@ void vmm_init(struct limine_memmap_response *memmap,
         kpanic("sin memoria para la tabla de paginas principal");
     }
     pml4 = phys_to_virt(pml4_phys);
+
+    /* Crear de antemano las 256 entradas de la mitad superior: así todos los
+     * espacios de memoria de los procesos comparten la parte del kernel y
+     * cualquier cambio en ella se ve en todos. */
+    for (uint64_t i = 256; i < 512; i++) {
+        next_table(pml4, i, true);
+        pml4[i] &= ~PTE_USER;
+    }
 
     /* Mapa directo de toda la memoria que el kernel puede necesitar leer. */
     for (uint64_t i = 0; i < memmap->entry_count; i++) {
@@ -159,7 +167,7 @@ void vmm_init(struct limine_memmap_response *memmap,
 }
 
 void vmm_map_page(uint64_t virt, uint64_t phys, uint64_t flags, enum vmm_cache cache) {
-    map_4k(virt, phys, flags, cache);
+    map_4k(pml4, virt, phys, flags, cache);
     invlpg(virt);
 }
 
@@ -202,4 +210,78 @@ uint64_t vmm_translate(uint64_t virt) {
     entry = pt[(virt >> 12) & 0x1ff];
     if (!(entry & PTE_PRESENT)) return 0;
     return (entry & PTE_ADDR_MASK) + (virt & (PAGE_SIZE - 1));
+}
+
+/* --- Espacios de memoria de los procesos --- */
+
+uint64_t vmm_kernel_space(void) {
+    return pml4_phys;
+}
+
+uint64_t vmm_create_space(void) {
+    uint64_t phys = pmm_alloc_page();
+    if (phys == 0) {
+        return 0;
+    }
+    uint64_t *root = phys_to_virt(phys);
+    for (int i = 256; i < 512; i++) {
+        root[i] = pml4[i];
+    }
+    return phys;
+}
+
+void vmm_switch_space(uint64_t space) {
+    if (read_cr3() != space) {
+        write_cr3(space);
+    }
+}
+
+void vmm_map_in(uint64_t space, uint64_t virt, uint64_t phys, uint64_t flags) {
+    map_4k(phys_to_virt(space), virt, phys, flags, VMM_CACHE_WRITE_BACK);
+}
+
+uint64_t vmm_lookup_in(uint64_t space, uint64_t virt, uint64_t *flags_out) {
+    uint64_t *table = phys_to_virt(space);
+    int shifts[3] = { 39, 30, 21 };
+    for (int level = 0; level < 3; level++) {
+        uint64_t entry = table[(virt >> shifts[level]) & 0x1ff];
+        if (!(entry & PTE_PRESENT) || (entry & PTE_HUGE)) {
+            return 0;
+        }
+        table = phys_to_virt(entry & PTE_ADDR_MASK);
+    }
+    uint64_t entry = table[(virt >> 12) & 0x1ff];
+    if (!(entry & PTE_PRESENT)) {
+        return 0;
+    }
+    if (flags_out != NULL) {
+        *flags_out = entry & ~PTE_ADDR_MASK;
+    }
+    return (entry & PTE_ADDR_MASK) + (virt & (PAGE_SIZE - 1));
+}
+
+void vmm_destroy_space(uint64_t space) {
+    uint64_t *root = phys_to_virt(space);
+    /* Solo la mitad inferior pertenece al proceso. */
+    for (int i = 0; i < 256; i++) {
+        if (!(root[i] & PTE_PRESENT)) continue;
+        uint64_t *pdpt = phys_to_virt(root[i] & PTE_ADDR_MASK);
+        for (int j = 0; j < 512; j++) {
+            if (!(pdpt[j] & PTE_PRESENT)) continue;
+            uint64_t *pd = phys_to_virt(pdpt[j] & PTE_ADDR_MASK);
+            for (int k = 0; k < 512; k++) {
+                if (!(pd[k] & PTE_PRESENT)) continue;
+                uint64_t *pt = phys_to_virt(pd[k] & PTE_ADDR_MASK);
+                for (int l = 0; l < 512; l++) {
+                    if (pt[l] & PTE_PRESENT) {
+                        pmm_free_page(pt[l] & PTE_ADDR_MASK);
+                    }
+                }
+                pmm_free_page(pd[k] & PTE_ADDR_MASK);
+            }
+            pmm_free_page(pdpt[j] & PTE_ADDR_MASK);
+        }
+        pmm_free_page(root[i] & PTE_ADDR_MASK);
+    }
+    pmm_free_page(space);
 }

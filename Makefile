@@ -28,6 +28,14 @@ CFLAGS := \
     -I deps/limine-protocol/include \
     -I deps/flanterm/src
 
+# Programas de usuario: se compilan aparte y se incrustan en el kernel.
+USER_PROGS := $(shell sed -n 's/^PROGRAM.\([a-z_0-9]*\),.*/\1/p' kernel/src/programs.def)
+USER_ELFS  := $(patsubst %,$(BUILD)/user/%.elf,$(USER_PROGS))
+USER_CFLAGS := \
+    --target=x86_64-unknown-elf -std=c17 -O2 -Wall -Wextra \
+    -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -fno-pie \
+    -mno-red-zone -I user
+
 LDFLAGS := -nostdlib -static -z max-page-size=0x1000 --gc-sections -T kernel/linker.ld
 
 SRCS := \
@@ -35,7 +43,8 @@ SRCS := \
     deps/flanterm/src/flanterm.c \
     deps/flanterm/src/flanterm_backends/fb.c
 ASMS := $(wildcard kernel/src/*.S)
-OBJS := $(patsubst %.c,$(BUILD)/obj/%.o,$(SRCS)) $(patsubst %.S,$(BUILD)/obj/%.o,$(ASMS))
+OBJS := $(patsubst %.c,$(BUILD)/obj/%.o,$(SRCS)) $(patsubst %.S,$(BUILD)/obj/%.o,$(ASMS)) \
+        $(BUILD)/obj/programs-data.o
 
 .PHONY: all deps run-bios run-uefi test clean
 
@@ -53,6 +62,25 @@ $(BUILD)/obj/%.o: %.S
 	$(CC) --target=x86_64-unknown-elf -c $< -o $@
 
 -include $(OBJS:.o=.d)
+
+$(BUILD)/user/%.elf: user/%.c user/lib/mone.c user/lib/mone.h user/user.ld
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -c $< -o $(BUILD)/user/$*.o
+	$(CC) $(USER_CFLAGS) -c user/lib/mone.c -o $(BUILD)/user/$*-mone.o
+	$(LD) -nostdlib -static -z max-page-size=0x1000 -T user/user.ld \
+	    $(BUILD)/user/$*.o $(BUILD)/user/$*-mone.o -o $@
+
+$(BUILD)/gen/programs.S: kernel/src/programs.def
+	@mkdir -p $(dir $@)
+	printf '    .section .rodata\n' > $@
+	for p in $(USER_PROGS); do \
+	    printf '    .balign 16\n    .globl program_%s_start\n    .globl program_%s_end\nprogram_%s_start:\n    .incbin "$(BUILD)/user/%s.elf"\nprogram_%s_end:\n' $$p $$p $$p $$p $$p >> $@; \
+	done
+	printf '    .section .note.GNU-stack, "", @progbits\n' >> $@
+
+$(BUILD)/obj/programs-data.o: $(BUILD)/gen/programs.S $(USER_ELFS)
+	@mkdir -p $(dir $@)
+	$(CC) --target=x86_64-unknown-elf -c $< -o $@
 
 $(KERNEL): $(OBJS) kernel/linker.ld
 	$(LD) $(LDFLAGS) $(OBJS) -o $@

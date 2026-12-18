@@ -6,10 +6,18 @@ El plan completo (arquitectura, etapas, herramientas, licencia y comparación co
 
 ## Estado
 
-- **Hito 1 completado:** el kernel arranca con el cargador Limine tanto con BIOS como con UEFI.
-- **Etapa 3, primera parte:** tablas del procesador (GDT, TSS, IDT), excepciones con informe de error, memoria física, tablas de páginas propias, montículo del kernel (`kmalloc`), ACPI, APIC local y de E/S, temporizador a 100 Hz y teclado PS/2 en distribución latinoamericana. Al arrancar muestra una línea de comandos que repite lo que se escribe.
+- **Hito 1:** el kernel arranca con el cargador Limine tanto con BIOS como con UEFI.
+- **Etapa 3 (kernel básico):**
+  - Tablas del procesador (GDT, TSS, IDT) y excepciones con informe de error.
+  - Memoria física, tablas de páginas propias y montículo del kernel (`kmalloc`).
+  - ACPI, APIC local y de E/S, temporizador a 100 Hz y teclado PS/2 en distribución latinoamericana.
+  - Hilos y planificador por turnos de 10 ms con expropiación.
+  - Procesos en modo usuario, cada uno con su propio espacio de memoria, cargados desde ejecutables ELF.
+  - Llamadas al sistema (`exit`, `write`, `sleep`, `getpid`, `yield`, `uptime`).
+  - Si un programa falla, MONE lo detiene y sigue funcionando.
+  - Consola de comandos: `ayuda`, `programas`, `ejecutar`, `esperar`, `ps`, `memoria`, `tiempo`, `eco`, `limpiar`.
 
-Siguiente paso: hilos, planificador, procesos en modo usuario y llamadas al sistema.
+Siguiente etapa: discos y archivos (AHCI, NVMe, FAT32), para cargar programas desde disco.
 
 ## Compilar y probar
 
@@ -26,16 +34,17 @@ make deps      # descarga Limine, limine-protocol y flanterm
 make           # compila el kernel y crea build/mone.iso
 make run-bios  # arranca en QEMU con BIOS
 make run-uefi  # arranca en QEMU con UEFI
-make test      # arranca con BIOS, UEFI y 4 CPU/4 GiB y prueba el teclado (ñ, tilde y @)
+make test      # arranca con BIOS, UEFI y 4 CPU/4 GiB; prueba procesos, teclado y consola
 ```
 
-La ISO `build/mone.iso` también se puede grabar en un USB para probar en una PC real, aunque por ahora solo muestra la información de arranque y repite lo que se escribe. El teclado usa la distribución latinoamericana (ñ, tildes y AltGr).
+La ISO `build/mone.iso` también se puede grabar en un USB para probar en una PC real, y abre la consola de comandos de MONE. El teclado usa la distribución latinoamericana (ñ, tildes y AltGr).
 
 ## Estructura
 
 | Carpeta | Contenido |
 | --- | --- |
 | `kernel/src/` | Código del kernel en C |
+| `user/` | Programas de ejemplo en modo usuario y su biblioteca mínima |
 | `kernel/linker.ld` | Cómo se coloca el kernel en memoria |
 | `limine.conf` | Configuración del cargador de arranque |
 | `scripts/` | Descarga de dependencias y prueba de arranque |
