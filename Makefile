@@ -32,7 +32,7 @@ CFLAGS := \
 USER_PROGS := $(shell sed -n 's/^PROGRAM.\([a-z_0-9]*\),.*/\1/p' kernel/src/programs.def)
 USER_ELFS  := $(patsubst %,$(BUILD)/user/%.elf,$(USER_PROGS))
 # Programas que solo van en el disco de prueba, no dentro del kernel.
-DISK_ONLY_PROGS := saludo
+DISK_ONLY_PROGS := saludo archivos
 DISK_FILES := docs/leeme-disco.txt=/leeme.txt \
     $(foreach p,$(USER_PROGS) $(DISK_ONLY_PROGS),$(BUILD)/user/$(p).elf=/programas/$(p).elf) \
     docs/plan.md="/documentos/plan de MONE.md"
@@ -108,7 +108,10 @@ $(ISO): $(KERNEL) limine.conf
 	$(LIMINE)/limine bios-install $@ 2>/dev/null
 
 # Discos de prueba: uno con tabla MBR y otro con GPT, ambos con FAT32.
-disks: $(BUILD)/disco-mbr.img $(BUILD)/disco-gpt.img
+disks: $(BUILD)/disco-mbr.img $(BUILD)/disco-gpt.img $(BUILD)/disco-ntfs.img
+
+$(BUILD)/disco-ntfs.img: scripts/make-ntfs-disk.py
+	python3 scripts/make-ntfs-disk.py $@
 
 $(BUILD)/disco-%.img: $(DISK_DEPS)
 	python3 scripts/make-disk.py $@ $* $(DISK_FILES)

@@ -10,6 +10,7 @@
 #include "pmm.h"
 #include "process.h"
 #include "programs.h"
+#include "rtc.h"
 #include "sched.h"
 #include "timer.h"
 #include "vfs.h"
@@ -22,6 +23,55 @@ static bool str_eq(const char *a, const char *b) {
         b++;
     }
     return *a == *b;
+}
+
+/* Toma un argumento, que puede ir entre comillas ("plan de MONE.md").
+ * Devuelve el argumento (terminado en '\0') y deja *rest en lo que sigue. */
+static char *next_arg(char **rest) {
+    char *p = *rest;
+    while (*p == ' ') p++;
+    char *start = p;
+    if (*p == '"') {
+        start = ++p;
+        while (*p != '\0' && *p != '"') p++;
+    } else {
+        while (*p != '\0' && *p != ' ') p++;
+    }
+    if (*p != '\0') *p++ = '\0';
+    while (*p == ' ') p++;
+    *rest = p;
+    return start;
+}
+
+/* Una sola ruta: entre comillas o el resto de la línea tal cual. */
+static char *path_arg(char *args) {
+    if (args[0] == '"') {
+        return next_arg(&args);
+    }
+    size_t n = 0;
+    while (args[n] != '\0') n++;
+    while (n > 0 && args[n - 1] == ' ') args[--n] = '\0';
+    return args;
+}
+
+/* Une carpeta y nombre: "/docs" + "a.txt" -> "/docs/a.txt". */
+static void join_path(char *out, size_t size, const char *dir, const char *name) {
+    size_t n = 0;
+    for (const char *c = dir; *c != '\0' && n + 1 < size; c++) out[n++] = *c;
+    if (n == 0 || out[n - 1] != '/') {
+        if (n + 1 < size) out[n++] = '/';
+    }
+    for (const char *c = name; *c != '\0' && n + 1 < size; c++) out[n++] = *c;
+    out[n] = '\0';
+}
+
+static const char *base_name(const char *path) {
+    const char *end = path;
+    while (*end != '\0') end++;
+    while (end > path && end[-1] == '/') end--;
+    const char *b = end;
+    while (b > path && b[-1] != '/') b--;
+    return b;
 }
 
 /* Separa la primera palabra: devuelve el resto de la línea sin espacios iniciales. */
@@ -48,6 +98,17 @@ static void cmd_help(void) {
             "                      (nombre incluido, o ruta en el disco: /programas/saludo.elf)\n"
             "  dir [ruta]          lista una carpeta del disco\n"
             "  leer <archivo>      muestra un archivo de texto\n"
+            "  escribir <archivo> <texto>   crea o reemplaza un archivo de texto\n"
+            "  agregar <archivo> <texto>    agrega una linea al final\n"
+            "  copiar <origen> <destino>    copia un archivo\n"
+            "  mover <origen> <destino>     mueve o cambia de nombre\n"
+            "  borrar <ruta>       borra un archivo o una carpeta vacia\n"
+            "  carpeta <ruta>      crea una carpeta\n"
+            "  espacio             espacio libre en los discos\n"
+            "  suma <archivo>      suma de control CRC32 de un archivo\n"
+            "                      (las rutas con espacios van entre comillas;\n"
+            "                       los demas discos estan en /discos)\n"
+            "  fecha               fecha y hora del reloj de la PC\n"
             "  discos              lista discos y particiones\n"
             "  pci                 lista los dispositivos PCI\n"
             "  ps                  lista hilos y procesos\n"
@@ -132,19 +193,19 @@ static void cmd_run(const char *name, bool wait) {
     }
 }
 
-static bool dir_visit(const struct fat_entry *e, void *ctx) {
+static bool dir_visit(const struct vfs_entry *e, void *ctx) {
     int *count = ctx;
     if (e->is_dir) {
         kprintf("  %-32s  <carpeta>\n", e->name);
     } else {
-        kprintf("  %-32s  %u bytes\n", e->name, e->size);
+        kprintf("  %-32s  %lu bytes\n", e->name, e->size);
     }
     (*count)++;
     return true;
 }
 
 static void cmd_dir(const char *path) {
-    if (vfs_root_device() == NULL) {
+    if (vfs_mount_count() == 0) {
         kprintf("No hay ningun disco con archivos.\n");
         return;
     }
@@ -183,6 +244,176 @@ static void cmd_read(const char *path) {
     kfree(data);
 }
 
+static void report(int err, const char *what, const char *path) {
+    if (err != 0) {
+        kprintf("No se pudo %s '%s': %s.\n", what, path, vfs_error_text(err));
+    }
+}
+
+static void cmd_write(char *args, bool append) {
+    char *path = next_arg(&args);
+    if (path[0] == '\0') {
+        kprintf("Uso: %s <archivo> <texto>\n", append ? "agregar" : "escribir");
+        return;
+    }
+    size_t len = 0;
+    while (args[len] != '\0') len++;
+    args[len++] = '\n'; /* Cabe: la línea tiene espacio para el '\0'. */
+    int err = vfs_write_all(path, args, len, append);
+    report(err, "escribir", path);
+    if (err == 0) {
+        kprintf("Guardado: %s\n", path);
+    }
+}
+
+/* Si el destino es una carpeta, el archivo va dentro con el mismo nombre. */
+static const char *resolve_target(const char *src, const char *dst, char *buf, size_t size) {
+    struct vfs_entry e;
+    if (vfs_stat(dst, &e) && e.is_dir) {
+        join_path(buf, size, dst, base_name(src));
+        return buf;
+    }
+    return dst;
+}
+
+static void cmd_copy(char *args) {
+    char *src = next_arg(&args);
+    char *dst = next_arg(&args);
+    if (src[0] == '\0' || dst[0] == '\0') {
+        kprintf("Uso: copiar <origen> <destino>\n");
+        return;
+    }
+    char target[256];
+    const char *to = resolve_target(src, dst, target, sizeof(target));
+    int err;
+    struct vfs_file *in = vfs_open(src, VFS_READ, &err);
+    if (in == NULL) {
+        report(err, "abrir", src);
+        return;
+    }
+    struct vfs_file *out = vfs_open(to, VFS_WRITE | VFS_CREATE | VFS_TRUNCATE, &err);
+    if (out == NULL) {
+        vfs_close(in);
+        report(err, "crear", to);
+        return;
+    }
+    uint8_t *buf = kmalloc(65536);
+    uint64_t total = 0;
+    for (;;) {
+        int64_t n = buf != NULL ? vfs_read(in, buf, 65536) : -1;
+        if (n <= 0) {
+            err = (int)n;
+            break;
+        }
+        int64_t w = vfs_write(out, buf, (uint64_t)n);
+        if (w != n) {
+            err = w < 0 ? (int)w : -1;
+            break;
+        }
+        total += (uint64_t)n;
+    }
+    kfree(buf);
+    vfs_close(in);
+    vfs_close(out);
+    if (err != 0) {
+        report(err, "copiar a", to);
+    } else {
+        kprintf("Copiado: %s (%lu bytes)\n", to, total);
+    }
+}
+
+static void cmd_move(char *args) {
+    char *src = next_arg(&args);
+    char *dst = next_arg(&args);
+    if (src[0] == '\0' || dst[0] == '\0') {
+        kprintf("Uso: mover <origen> <destino>\n");
+        return;
+    }
+    char target[256];
+    const char *to = resolve_target(src, dst, target, sizeof(target));
+    int err = vfs_rename(src, to);
+    report(err, "mover", src);
+    if (err == 0) {
+        kprintf("Movido a %s\n", to);
+    }
+}
+
+static void cmd_remove(char *args) {
+    char *path = path_arg(args);
+    int err = vfs_remove(path);
+    report(err, "borrar", path);
+    if (err == 0) {
+        kprintf("Borrado: %s\n", path);
+    }
+}
+
+static void cmd_mkdir(char *args) {
+    char *path = path_arg(args);
+    int err = vfs_mkdir(path);
+    report(err, "crear la carpeta", path);
+    if (err == 0) {
+        kprintf("Carpeta creada: %s\n", path);
+    }
+}
+
+/* Suma de control CRC32 (la misma de zip y PNG) para comprobar archivos. */
+static void cmd_checksum(char *args) {
+    char *path = path_arg(args);
+    int err;
+    struct vfs_file *f = vfs_open(path, VFS_READ, &err);
+    if (f == NULL) {
+        report(err, "abrir", path);
+        return;
+    }
+    uint8_t *buf = kmalloc(65536);
+    uint32_t crc = 0xffffffff;
+    uint64_t total = 0;
+    int64_t n = -1;
+    while (buf != NULL && (n = vfs_read(f, buf, 65536)) > 0) {
+        for (int64_t i = 0; i < n; i++) {
+            crc ^= buf[i];
+            for (int b = 0; b < 8; b++) {
+                crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1)));
+            }
+        }
+        total += (uint64_t)n;
+    }
+    kfree(buf);
+    vfs_close(f);
+    if (n < 0) {
+        report((int)n, "leer", path);
+        return;
+    }
+    kprintf("  CRC32 %08x  %lu bytes  %s\n", crc ^ 0xffffffff, total, path);
+}
+
+static void cmd_space(void) {
+    if (vfs_mount_count() == 0) {
+        kprintf("No hay ningun disco con archivos.\n");
+        return;
+    }
+    for (int i = 0; i < vfs_mount_count(); i++) {
+        uint64_t total;
+        int64_t free;
+        if (!vfs_space(vfs_mount_path(i), &total, &free)) continue;
+        if (free >= 0) {
+            kprintf("  %-16s %s: %lu KiB libres de %lu KiB\n", vfs_mount_path(i), vfs_mount_description(i),
+                    (uint64_t)free / 1024, total / 1024);
+        } else {
+            kprintf("  %-16s %s: %lu KiB (solo lectura)\n", vfs_mount_path(i), vfs_mount_description(i), total / 1024);
+        }
+    }
+}
+
+static void cmd_date(void) {
+    struct rtc_time t;
+    if (!rtc_read(&t)) {
+        kprintf("No se pudo leer el reloj.\n");
+        return;
+    }
+    kprintf("  %02u/%02u/%04u %02u:%02u:%02u\n", t.day, t.month, t.year, t.hour, t.minute, t.second);
+}
+
 static void cmd_disks(void) {
     if (block_count() == 0) {
         kprintf("  No hay discos.\n");
@@ -190,11 +421,13 @@ static void cmd_disks(void) {
     for (int i = 0; i < block_count(); i++) {
         struct block_device *d = block_get(i);
         uint64_t mib = d->sector_count * d->sector_size / (1024 * 1024);
+        const char *where = vfs_mount_point(d);
         if (d->parent == NULL) {
-            kprintf("  %-10s %6lu MiB  %s\n", d->name, mib, d->model);
+            kprintf("  %-10s %6lu MiB  %s%s%s%s\n", d->name, mib, d->model,
+                    where ? " (montado en " : "", where ? where : "", where ? ")" : "");
         } else {
-            kprintf("  %-10s %6lu MiB  particion %s%s\n", d->name, mib, d->partition_type,
-                    d == vfs_root_device() ? " (montada en /)" : "");
+            kprintf("  %-10s %6lu MiB  particion %s%s%s%s\n", d->name, mib, d->partition_type,
+                    where ? " (montada en " : "", where ? where : "", where ? ")" : "");
         }
     }
 }
@@ -270,9 +503,27 @@ static void execute(char *line) {
     } else if (str_eq(line, "tiempo")) {
         cmd_uptime();
     } else if (str_eq(line, "dir")) {
-        cmd_dir(args);
+        cmd_dir(path_arg(args));
     } else if (str_eq(line, "leer")) {
-        cmd_read(args);
+        cmd_read(path_arg(args));
+    } else if (str_eq(line, "escribir")) {
+        cmd_write(args, false);
+    } else if (str_eq(line, "agregar")) {
+        cmd_write(args, true);
+    } else if (str_eq(line, "copiar")) {
+        cmd_copy(args);
+    } else if (str_eq(line, "mover")) {
+        cmd_move(args);
+    } else if (str_eq(line, "borrar")) {
+        cmd_remove(args);
+    } else if (str_eq(line, "carpeta")) {
+        cmd_mkdir(args);
+    } else if (str_eq(line, "suma")) {
+        cmd_checksum(args);
+    } else if (str_eq(line, "espacio")) {
+        cmd_space();
+    } else if (str_eq(line, "fecha")) {
+        cmd_date();
     } else if (str_eq(line, "discos")) {
         cmd_disks();
     } else if (str_eq(line, "pci")) {

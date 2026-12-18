@@ -10,6 +10,7 @@
 #include "pmm.h"
 #include "process.h"
 #include "sched.h"
+#include "vfs.h"
 #include "vmm.h"
 
 #define USER_STACK_TOP   0x00007ffffff00000ULL
@@ -101,6 +102,13 @@ void process_exit(int code) {
     struct process *p = process_current();
     if (p == NULL) {
         kpanic("process_exit fuera de un proceso");
+    }
+    /* Cerrar lo que el programa dejó abierto (también si falló). */
+    for (int i = 0; i < PROCESS_MAX_FILES; i++) {
+        if (p->files[i] != NULL) {
+            vfs_close(p->files[i]);
+            p->files[i] = NULL;
+        }
     }
     p->exit_code = code;
     p->state = PROCESS_EXITED;
