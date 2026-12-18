@@ -2,8 +2,9 @@
 /* Punto de entrada del kernel de MONE.
  *
  * Orden de arranque: consola, tablas del procesador (GDT e IDT), memoria
- * física, tablas de páginas propias, montículo, ACPI, APIC, temporizador y
- * teclado. Después, un intérprete mínimo que repite lo que se escribe.
+ * física, tablas de páginas propias, montículo, ACPI, APIC, planificador,
+ * llamadas al sistema, temporizador y teclado. Después se prueban varios
+ * programas a la vez y se abre la consola de comandos.
  */
 #include <stdbool.h>
 #include <stddef.h>
@@ -18,6 +19,11 @@
 #include "interrupts.h"
 #include "keyboard.h"
 #include "pmm.h"
+#include "process.h"
+#include "programs.h"
+#include "sched.h"
+#include "shell.h"
+#include "syscall.h"
 #include "timer.h"
 #include "vmm.h"
 
@@ -99,36 +105,41 @@ static void self_test_memory(void) {
     kprintf("  Memoria: prueba de reserva y liberacion OK\n");
 }
 
-static void shell(void) {
-    char line[256];
-    size_t len = 0;
-    kprintf("\nEscribe algo y pulsa Intro:\n> ");
-    for (;;) {
-        char c = keyboard_read_char();
-        if (c == 0) {
-            cpu_halt();
-            continue;
-        }
-        if (c == '\n') {
-            line[len] = '\0';
-            kprintf("\nEscribiste: %s\n> ", line);
-            len = 0;
-        } else if (c == '\b') {
-            if (len > 0) {
-                /* Borrar un carácter entero: en UTF-8, la ñ o la á ocupan dos bytes. */
-                while (len > 0 && ((uint8_t)line[len - 1] & 0xc0) == 0x80) {
-                    len--;
-                }
-                if (len > 0) {
-                    len--;
-                }
-                kprintf("\b \b");
-            }
-        } else if (len + 1 < sizeof(line) && ((uint8_t)c >= ' ')) {
-            line[len++] = c;
-            console_putc(c);
-        }
+static struct process *start_program(const char *name) {
+    const struct program *prog = program_find(name);
+    if (prog == NULL) {
+        kpanic("falta el programa incluido '%s'", name);
     }
+    struct process *p = process_spawn(prog->name, prog->start, (size_t)(prog->end - prog->start));
+    if (p == NULL) {
+        kpanic("no se pudo cargar el programa '%s'", name);
+    }
+    return p;
+}
+
+/* Lanza a la vez dos contadores, un cálculo sin pausas, un saludo y un
+ * programa que falla, y comprueba que todos terminan como se espera. */
+static void self_test_processes(void) {
+    kprintf("Procesos: lanzando 5 programas a la vez\n");
+    uint64_t switches_before = sched_switches();
+    struct process *a = start_program("contador");
+    struct process *b = start_program("contador");
+    struct process *c = start_program("calculo");
+    struct process *h = start_program("hola");
+    struct process *f = start_program("falla");
+
+    int ra = process_wait(a);
+    int rb = process_wait(b);
+    int rc = process_wait(c);
+    int rh = process_wait(h);
+    int rf = process_wait(f);
+    if (ra != a->pid || rb != b->pid || rc != 0 || rh != 0) {
+        kpanic("un programa termino con un codigo inesperado (%d %d %d %d)", ra, rb, rc, rh);
+    }
+    if (rf != -15) {
+        kpanic("el programa 'falla' no fue detenido por el fallo de pagina (%d)", rf);
+    }
+    kprintf("Procesos: OK (%lu cambios de contexto)\n", sched_switches() - switches_before);
 }
 
 void kmain(void) {
@@ -186,6 +197,8 @@ void kmain(void) {
             lapic_id(), apic_is_x2apic() ? " (x2APIC)" : "",
             acpi.ioapic_count, acpi.cpu_count);
 
+    sched_init();
+    syscall_init();
     timer_init();
     keyboard_init();
     cpu_enable_interrupts();
@@ -198,7 +211,8 @@ void kmain(void) {
     }
     kprintf("Temporizador: OK (%lu Hz)\n", (uint64_t)TIMER_HZ);
     kprintf("Teclado: %s\n", keyboard_layout_name());
+    self_test_processes();
     kprintf("MONE: arranque completo\n");
 
-    shell();
+    shell_run();
 }

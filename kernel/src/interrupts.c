@@ -6,6 +6,7 @@
 #include "cpu.h"
 #include "gdt.h"
 #include "interrupts.h"
+#include "process.h"
 
 struct idt_entry {
     uint16_t offset_low;
@@ -98,11 +99,26 @@ void interrupt_dispatch(struct interrupt_frame *frame) {
     uint64_t v = frame->vector;
 
     if (handlers[v] != NULL) {
-        handlers[v](frame);
+        /* El fin de interrupción va antes del manejador: el del temporizador
+         * puede cambiar de hilo y no volver aquí hasta mucho después.
+         * Las interrupciones siguen desactivadas, así que no hay anidamiento. */
         if (v >= 32 && v != VECTOR_SPURIOUS) {
             lapic_eoi();
         }
+        handlers[v](frame);
         return;
+    }
+
+    if (v < 32 && (frame->cs & 3) == 3) {
+        /* Un programa causó la excepción: se termina solo ese programa. */
+        struct process *p = process_current();
+        kprintf("\nEl programa '%s' (proceso %d) fue detenido: excepcion #%lu (%s)",
+                p->name, p->pid, v, exception_names[v]);
+        if (v == 14) {
+            kprintf(" al acceder a %016lx", read_cr2());
+        }
+        kprintf(" en rip=%016lx\n", frame->rip);
+        process_exit(-(int)v - 1);
     }
 
     if (v < 32) {

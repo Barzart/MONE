@@ -18,6 +18,11 @@ void console_write(const char *s);
 void kprintf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void kvprintf(const char *fmt, va_list args);
 
+/* Bloquea la consola (desactiva interrupciones) y devuelve el estado anterior. */
+#include <stdint.h>
+uint64_t console_lock(void);
+void console_unlock(uint64_t flags);
+
 /* Detiene el sistema mostrando un mensaje de error. */
 __attribute__((noreturn)) void kpanic(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 

@@ -1,0 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Programas de user/ que se incrustan en el kernel: nombre y descripción. */
+PROGRAM(hola, "Saluda y muestra su numero de proceso")
+PROGRAM(contador, "Cuenta del 1 al 5 durmiendo entre numeros")
+PROGRAM(calculo, "Trabaja 300 ms sin pausa (prueba el reparto de turnos)")
+PROGRAM(falla, "Escribe en la memoria del kernel; MONE lo detiene")

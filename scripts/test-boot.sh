@@ -2,11 +2,14 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Arranca la ISO de MONE en QEMU sin ventana con varias configuraciones y
 # comprueba, leyendo el puerto serie, que:
-#   1. el kernel completa el arranque ("MONE: arranque completo"),
+#   1. el kernel completa el arranque ("MONE: arranque completo"), lo que
+#      incluye ejecutar 5 programas a la vez, uno de ellos con un fallo que
+#      MONE debe aislar,
 #   2. no hay ningún pánico,
 #   3. el teclado funciona con la distribución latinoamericana: se teclea
-#      "año café a@b" + Intro a través del monitor de QEMU (ñ, tecla muerta
-#      de tilde y AltGr) y el kernel responde "Escribiste: año café a@b".
+#      "eco año café a@b" + Intro a través del monitor de QEMU (ñ, tecla
+#      muerta de tilde y AltGr) y la consola responde "Eco: año café a@b",
+#   4. la consola lanza un programa y espera a que termine ("esperar hola").
 # Uso: scripts/test-boot.sh <ruta-iso> <ruta-ovmf>
 set -u
 
@@ -65,9 +68,14 @@ probar() {
     else
         # En la distribución latinoamericana: ";" de EE. UU. = ñ, "[" = tilde,
         # AltGr + q = @.
-        teclear "$sock" a semicolon o spc c a f bracket_left e spc a alt_r-q b ret
-        if ! esperar "$log" "Escribiste: año café a@b"; then
+        teclear "$sock" e c o spc a semicolon o spc c a f bracket_left e spc a alt_r-q b ret
+        if ! esperar "$log" "Eco: año café a@b"; then
             resultado="FALLO (el teclado no respondio)"
+        else
+            teclear "$sock" e s p e r a r spc h o l a ret
+            if ! esperar "$log" "(hola) termino con codigo 0"; then
+                resultado="FALLO (la consola no ejecuto el programa)"
+            fi
         fi
     fi
 

@@ -12,7 +12,7 @@ void timer_init(void);
 /* Pulsos desde el arranque del temporizador (TIMER_HZ por segundo). */
 uint64_t timer_ticks(void);
 
-/* Espera activa con el procesador en reposo entre pulsos. */
+/* Duerme el hilo actual; el procesador atiende a otros mientras tanto. */
 void timer_sleep_ms(uint64_t ms);
 
 #endif

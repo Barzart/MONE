@@ -34,4 +34,15 @@ void *vmm_map_physical(uint64_t phys, uint64_t size, enum vmm_cache cache);
 /* Traduce una dirección virtual a física, o 0 si no está asociada. */
 uint64_t vmm_translate(uint64_t virt);
 
+/* Espacios de memoria: cada proceso tiene su propia tabla principal. La mitad
+ * superior (el kernel) es común a todos; la inferior es del proceso. */
+uint64_t vmm_kernel_space(void);
+uint64_t vmm_create_space(void);
+void vmm_switch_space(uint64_t space);
+void vmm_map_in(uint64_t space, uint64_t virt, uint64_t phys, uint64_t flags);
+/* Dirección física asociada a virt en ese espacio (0 si no hay), y sus bits. */
+uint64_t vmm_lookup_in(uint64_t space, uint64_t virt, uint64_t *flags_out);
+/* Libera la mitad inferior del espacio (páginas y tablas) y la tabla principal. */
+void vmm_destroy_space(uint64_t space);
+
 #endif

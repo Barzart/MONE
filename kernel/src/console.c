@@ -78,6 +78,11 @@ void kvprintf(const char *fmt, va_list args) {
         fmt++;
 
         char pad = ' ';
+        bool left = false;
+        if (*fmt == '-') {
+            left = true;
+            fmt++;
+        }
         if (*fmt == '0') {
             pad = '0';
             fmt++;
@@ -96,7 +101,22 @@ void kvprintf(const char *fmt, va_list args) {
         switch (*fmt) {
         case 's': {
             const char *s = va_arg(args, const char *);
-            console_write(s != NULL ? s : "(null)");
+            if (s == NULL) {
+                s = "(null)";
+            }
+            int n = 0;
+            for (const char *q = s; *q != '\0'; q++) {
+                if (((uint8_t)*q & 0xc0) != 0x80) {
+                    n++; /* Contar caracteres, no bytes UTF-8. */
+                }
+            }
+            if (!left) {
+                for (int i = n; i < width; i++) console_putc(' ');
+            }
+            console_write(s);
+            if (left) {
+                for (int i = n; i < width; i++) console_putc(' ');
+            }
             break;
         }
         case 'c':
@@ -141,11 +161,27 @@ void kvprintf(const char *fmt, va_list args) {
     }
 }
 
+uint64_t console_lock(void) {
+    uint64_t flags;
+    __asm__ volatile ("pushfq; popq %0; cli" : "=r"(flags) : : "memory");
+    return flags;
+}
+
+void console_unlock(uint64_t flags) {
+    if (flags & 0x200) {
+        __asm__ volatile ("sti" : : : "memory");
+    }
+}
+
 void kprintf(const char *fmt, ...) {
+    /* Sin interrupciones mientras se escribe, para que los mensajes de
+     * distintos hilos no se mezclen a mitad de línea. */
+    uint64_t flags = console_lock();
     va_list args;
     va_start(args, fmt);
     kvprintf(fmt, args);
     va_end(args);
+    console_unlock(flags);
 }
 
 void kpanic(const char *fmt, ...) {
