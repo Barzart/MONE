@@ -4,8 +4,9 @@
 # comprueba, leyendo el puerto serie, que:
 #   1. el kernel completa el arranque ("MONE: arranque completo"),
 #   2. no hay ningún pánico,
-#   3. el teclado funciona: se teclea "hola" + Intro a través del monitor de
-#      QEMU y el kernel responde "Escribiste: hola".
+#   3. el teclado funciona con la distribución latinoamericana: se teclea
+#      "año café a@b" + Intro a través del monitor de QEMU (ñ, tecla muerta
+#      de tilde y AltGr) y el kernel responde "Escribiste: año café a@b".
 # Uso: scripts/test-boot.sh <ruta-iso> <ruta-ovmf>
 set -u
 
@@ -62,8 +63,10 @@ probar() {
     if ! esperar "$log" "MONE: arranque completo"; then
         resultado="FALLO (no completo el arranque)"
     else
-        teclear "$sock" h o l a ret
-        if ! esperar "$log" "Escribiste: hola"; then
+        # En la distribución latinoamericana: ";" de EE. UU. = ñ, "[" = tilde,
+        # AltGr + q = @.
+        teclear "$sock" a semicolon o spc c a f bracket_left e spc a alt_r-q b ret
+        if ! esperar "$log" "Escribiste: año café a@b"; then
             resultado="FALLO (el teclado no respondio)"
         fi
     fi
