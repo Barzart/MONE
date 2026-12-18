@@ -3,13 +3,16 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "console.h"
+#include "block.h"
 #include "heap.h"
 #include "keyboard.h"
+#include "pci.h"
 #include "pmm.h"
 #include "process.h"
 #include "programs.h"
 #include "sched.h"
 #include "timer.h"
+#include "vfs.h"
 
 #define LINE_MAX 256
 
@@ -42,6 +45,11 @@ static void cmd_help(void) {
             "  programas           lista los programas incluidos\n"
             "  ejecutar <programa> pone en marcha un programa (sin esperar)\n"
             "  esperar <programa>  lo pone en marcha y espera a que termine\n"
+            "                      (nombre incluido, o ruta en el disco: /programas/saludo.elf)\n"
+            "  dir [ruta]          lista una carpeta del disco\n"
+            "  leer <archivo>      muestra un archivo de texto\n"
+            "  discos              lista discos y particiones\n"
+            "  pci                 lista los dispositivos PCI\n"
             "  ps                  lista hilos y procesos\n"
             "  memoria             muestra el uso de memoria\n"
             "  tiempo              tiempo desde el arranque\n"
@@ -54,21 +62,148 @@ static void cmd_programs(void) {
     }
 }
 
-static void cmd_run(const char *name, bool wait) {
-    const struct program *prog = program_find(name);
-    if (prog == NULL) {
-        kprintf("No existe el programa '%s'. Escribe 'programas' para ver la lista.\n", name);
-        return;
+static bool has_char(const char *s, char c) {
+    for (; *s != '\0'; s++) {
+        if (*s == c) return true;
     }
-    struct process *p = process_spawn(prog->name, prog->start, (size_t)(prog->end - prog->start));
+    return false;
+}
+
+/* Programa incluido en el kernel, o archivo ELF del disco. Un nombre sin "/"
+ * se busca primero entre los incluidos y luego en /programas/<nombre>.elf. */
+static struct process *start(const char *name) {
+    if (name[0] == '\0') {
+        kprintf("Falta el nombre del programa.\n");
+        return NULL;
+    }
+    if (!has_char(name, '/')) {
+        const struct program *prog = program_find(name);
+        if (prog != NULL) {
+            return process_spawn(prog->name, prog->start, (size_t)(prog->end - prog->start));
+        }
+    }
+
+    char path[128];
+    size_t len = 0;
+    const char *parts[3] = { "", name, "" };
+    if (!has_char(name, '/')) {
+        parts[0] = "/programas/";
+        parts[2] = ".elf";
+    }
+    for (int i = 0; i < 3; i++) {
+        for (const char *c = parts[i]; *c != '\0' && len + 1 < sizeof(path); c++) {
+            path[len++] = *c;
+        }
+    }
+    path[len] = '\0';
+
+    void *data;
+    size_t size;
+    if (!vfs_read_all(path, &data, &size)) {
+        kprintf("No existe el programa '%s'. Escribe 'programas' o 'dir /programas'.\n", name);
+        return NULL;
+    }
+    /* Nombre del proceso: el del archivo sin carpeta ni extensión. */
+    const char *base = path;
+    for (const char *c = path; *c != '\0'; c++) {
+        if (*c == '/') base = c + 1;
+    }
+    char pname[32];
+    size_t n = 0;
+    for (; base[n] != '\0' && base[n] != '.' && n + 1 < sizeof(pname); n++) {
+        pname[n] = base[n];
+    }
+    pname[n] = '\0';
+    struct process *p = process_spawn(pname, data, size);
+    kfree(data);
+    return p;
+}
+
+static void cmd_run(const char *name, bool wait) {
+    struct process *p = start(name);
     if (p == NULL) {
-        kprintf("No se pudo cargar '%s'.\n", name);
+        kprintf("No se pudo poner en marcha '%s'.\n", name);
         return;
     }
     kprintf("Proceso %d (%s) en marcha.\n", p->pid, p->name);
     if (wait) {
         int code = process_wait(p);
         kprintf("Proceso %d (%s) termino con codigo %d.\n", p->pid, p->name, code);
+    }
+}
+
+static bool dir_visit(const struct fat_entry *e, void *ctx) {
+    int *count = ctx;
+    if (e->is_dir) {
+        kprintf("  %-32s  <carpeta>\n", e->name);
+    } else {
+        kprintf("  %-32s  %u bytes\n", e->name, e->size);
+    }
+    (*count)++;
+    return true;
+}
+
+static void cmd_dir(const char *path) {
+    if (vfs_root_device() == NULL) {
+        kprintf("No hay ningun disco con archivos.\n");
+        return;
+    }
+    if (path[0] == '\0') {
+        path = "/";
+    }
+    int count = 0;
+    if (!vfs_list(path, dir_visit, &count)) {
+        kprintf("No existe la carpeta '%s'.\n", path);
+        return;
+    }
+    kprintf("  %d elementos\n", count);
+}
+
+static void cmd_read(const char *path) {
+    void *data;
+    size_t size;
+    if (path[0] == '\0' || !vfs_read_all(path, &data, &size)) {
+        kprintf("No se pudo leer '%s'.\n", path);
+        return;
+    }
+    const char *text = data;
+    size_t shown = size < 4096 ? size : 4096;
+    for (size_t i = 0; i < shown; i++) {
+        char c = text[i];
+        if (c == '\n' || c == '\t' || (uint8_t)c >= ' ') {
+            console_putc(c);
+        }
+    }
+    if (shown > 0 && text[shown - 1] != '\n') {
+        console_putc('\n');
+    }
+    if (shown < size) {
+        kprintf("[... %lu bytes mas]\n", (uint64_t)(size - shown));
+    }
+    kfree(data);
+}
+
+static void cmd_disks(void) {
+    if (block_count() == 0) {
+        kprintf("  No hay discos.\n");
+    }
+    for (int i = 0; i < block_count(); i++) {
+        struct block_device *d = block_get(i);
+        uint64_t mib = d->sector_count * d->sector_size / (1024 * 1024);
+        if (d->parent == NULL) {
+            kprintf("  %-10s %6lu MiB  %s\n", d->name, mib, d->model);
+        } else {
+            kprintf("  %-10s %6lu MiB  particion %s%s\n", d->name, mib, d->partition_type,
+                    d == vfs_root_device() ? " (montada en /)" : "");
+        }
+    }
+}
+
+static void cmd_pci(void) {
+    for (int i = 0; i < pci_device_count(); i++) {
+        struct pci_device *d = pci_get(i);
+        kprintf("  %02x:%02x.%x  %04x:%04x  %s\n", d->bus, d->slot, d->function,
+                d->vendor, d->device, pci_class_name(d));
     }
 }
 
@@ -134,6 +269,14 @@ static void execute(char *line) {
         cmd_memory();
     } else if (str_eq(line, "tiempo")) {
         cmd_uptime();
+    } else if (str_eq(line, "dir")) {
+        cmd_dir(args);
+    } else if (str_eq(line, "leer")) {
+        cmd_read(args);
+    } else if (str_eq(line, "discos")) {
+        cmd_disks();
+    } else if (str_eq(line, "pci")) {
+        cmd_pci();
     } else if (str_eq(line, "limpiar")) {
         kprintf("\x1b[2J\x1b[H");
     } else {

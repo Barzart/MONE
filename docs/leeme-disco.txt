@@ -1,0 +1,4 @@
+Hola desde el disco de MONE.
+
+Este archivo está en una partición FAT32 y lo lee el kernel con su
+propio controlador SATA (AHCI). Prueba de acentos: ñandú, pingüino, ¿qué tal?
