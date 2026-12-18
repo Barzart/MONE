@@ -17,14 +17,22 @@ El plan completo (arquitectura, etapas, herramientas, licencia y comparación co
   - Si un programa falla, MONE lo detiene y sigue funcionando.
   - Consola de comandos: `ayuda`, `programas`, `ejecutar`, `esperar`, `ps`, `memoria`, `tiempo`, `eco`, `limpiar`.
 
-Siguiente etapa: discos y archivos (AHCI, NVMe, FAT32), para cargar programas desde disco.
+- **Etapa 4 (discos y archivos), primera parte:**
+  - Búsqueda de dispositivos en el bus PCI.
+  - Controlador de discos SATA (AHCI) que lee y escribe sectores.
+  - Particiones MBR y GPT.
+  - Lectura de FAT12/16/32 con nombres largos y acentos.
+  - Programas que se cargan desde el disco (`/programas/*.elf`).
+  - Comandos nuevos: `discos`, `pci`, `dir [ruta]`, `leer <archivo>`.
+
+Lo que sigue en la etapa 4: escribir en FAT32, discos NVMe, leer NTFS y dar acceso a archivos a los programas.
 
 ## Compilar y probar
 
 Hace falta Linux (o WSL2 en Windows) con estas herramientas:
 
 ```sh
-sudo apt install clang lld make git xorriso qemu-system-x86 ovmf python3
+sudo apt install clang lld make git xorriso qemu-system-x86 ovmf python3 mtools
 ```
 
 Luego:
@@ -32,9 +40,10 @@ Luego:
 ```sh
 make deps      # descarga Limine, limine-protocol y flanterm
 make           # compila el kernel y crea build/mone.iso
+make disks     # crea discos de prueba FAT32 (MBR y GPT) en build/
 make run-bios  # arranca en QEMU con BIOS
 make run-uefi  # arranca en QEMU con UEFI
-make test      # arranca con BIOS, UEFI y 4 CPU/4 GiB; prueba procesos, teclado y consola
+make test      # arranca con BIOS, UEFI y 4 CPU/4 GiB; prueba procesos, teclado, consola y discos
 ```
 
 La ISO `build/mone.iso` también se puede grabar en un USB para probar en una PC real, y abre la consola de comandos de MONE. El teclado usa la distribución latinoamericana (ñ, tildes y AltGr).

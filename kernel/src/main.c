@@ -3,14 +3,16 @@
  *
  * Orden de arranque: consola, tablas del procesador (GDT e IDT), memoria
  * física, tablas de páginas propias, montículo, ACPI, APIC, planificador,
- * llamadas al sistema, temporizador y teclado. Después se prueban varios
- * programas a la vez y se abre la consola de comandos.
+ * llamadas al sistema, temporizador, teclado, bus PCI, discos y archivos.
+ * Después se prueban varios programas a la vez y se abre la consola.
  */
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <limine.h>
 #include "acpi.h"
+#include "ahci.h"
+#include "block.h"
 #include "apic.h"
 #include "console.h"
 #include "cpu.h"
@@ -18,6 +20,7 @@
 #include "heap.h"
 #include "interrupts.h"
 #include "keyboard.h"
+#include "pci.h"
 #include "pmm.h"
 #include "process.h"
 #include "programs.h"
@@ -25,6 +28,7 @@
 #include "shell.h"
 #include "syscall.h"
 #include "timer.h"
+#include "vfs.h"
 #include "vmm.h"
 
 /* Peticiones al cargador Limine. */
@@ -212,6 +216,27 @@ void kmain(void) {
     kprintf("Temporizador: OK (%lu Hz)\n", (uint64_t)TIMER_HZ);
     kprintf("Teclado: %s\n", keyboard_layout_name());
     self_test_processes();
+
+    pci_init();
+    kprintf("PCI: %d dispositivos\n", pci_device_count());
+    int disks = ahci_init();
+    for (int i = 0; i < block_count(); i++) {
+        struct block_device *d = block_get(i);
+        uint64_t mib = d->sector_count * d->sector_size / (1024 * 1024);
+        if (d->parent == NULL) {
+            kprintf("Disco: %s, %lu MiB, %s\n", d->name, mib, d->model);
+        } else {
+            kprintf("  Particion: %s, %lu MiB, %s\n", d->name, mib, d->partition_type);
+        }
+    }
+    if (disks == 0) {
+        kprintf("Disco: no se encontro ningun disco SATA\n");
+    }
+    if (vfs_init()) {
+        kprintf("Archivos: %s montado en /\n", vfs_root_description());
+    } else {
+        kprintf("Archivos: no hay ningun volumen FAT\n");
+    }
     kprintf("MONE: arranque completo\n");
 
     shell_run();

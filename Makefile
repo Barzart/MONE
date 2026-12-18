@@ -31,6 +31,13 @@ CFLAGS := \
 # Programas de usuario: se compilan aparte y se incrustan en el kernel.
 USER_PROGS := $(shell sed -n 's/^PROGRAM.\([a-z_0-9]*\),.*/\1/p' kernel/src/programs.def)
 USER_ELFS  := $(patsubst %,$(BUILD)/user/%.elf,$(USER_PROGS))
+# Programas que solo van en el disco de prueba, no dentro del kernel.
+DISK_ONLY_PROGS := saludo
+DISK_FILES := docs/leeme-disco.txt=/leeme.txt \
+    $(foreach p,$(USER_PROGS) $(DISK_ONLY_PROGS),$(BUILD)/user/$(p).elf=/programas/$(p).elf) \
+    docs/plan.md="/documentos/plan de MONE.md"
+DISK_DEPS := docs/leeme-disco.txt docs/plan.md scripts/make-disk.py \
+    $(patsubst %,$(BUILD)/user/%.elf,$(USER_PROGS) $(DISK_ONLY_PROGS))
 USER_CFLAGS := \
     --target=x86_64-unknown-elf -std=c17 -O2 -Wall -Wextra \
     -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -fno-pie \
@@ -46,7 +53,8 @@ ASMS := $(wildcard kernel/src/*.S)
 OBJS := $(patsubst %.c,$(BUILD)/obj/%.o,$(SRCS)) $(patsubst %.S,$(BUILD)/obj/%.o,$(ASMS)) \
         $(BUILD)/obj/programs-data.o
 
-.PHONY: all deps run-bios run-uefi test clean
+.SECONDARY:
+.PHONY: all deps disks run-bios run-uefi test clean
 
 all: $(ISO)
 
@@ -99,13 +107,21 @@ $(ISO): $(KERNEL) limine.conf
 	    --protective-msdos-label $(BUILD)/iso_root -o $@ 2>/dev/null
 	$(LIMINE)/limine bios-install $@ 2>/dev/null
 
-run-bios: $(ISO)
-	$(QEMU) -M q35 -m 512M -cdrom $(ISO) -serial stdio
+# Discos de prueba: uno con tabla MBR y otro con GPT, ambos con FAT32.
+disks: $(BUILD)/disco-mbr.img $(BUILD)/disco-gpt.img
 
-run-uefi: $(ISO)
-	$(QEMU) -M q35 -m 512M -bios $(OVMF) -cdrom $(ISO) -serial stdio
+$(BUILD)/disco-%.img: $(DISK_DEPS)
+	python3 scripts/make-disk.py $@ $* $(DISK_FILES)
 
-test: $(ISO)
+DISK_ARGS = -drive file=$(1),format=raw,if=none,id=disco -device ide-hd,drive=disco,bus=ide.0
+
+run-bios: $(ISO) $(BUILD)/disco-mbr.img
+	$(QEMU) -M q35 -m 512M -boot d -cdrom $(ISO) $(call DISK_ARGS,$(BUILD)/disco-mbr.img) -serial stdio
+
+run-uefi: $(ISO) $(BUILD)/disco-gpt.img
+	$(QEMU) -M q35 -m 512M -boot d -bios $(OVMF) -cdrom $(ISO) $(call DISK_ARGS,$(BUILD)/disco-gpt.img) -serial stdio
+
+test: $(ISO) disks
 	./scripts/test-boot.sh $(ISO) $(OVMF)
 
 clean:
