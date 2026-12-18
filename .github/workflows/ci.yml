@@ -1,0 +1,31 @@
+name: Arranque en QEMU
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  arranque:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instalar herramientas
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld make xorriso qemu-system-x86 ovmf
+
+      - name: Descargar dependencias
+        run: make deps
+
+      - name: Compilar
+        run: make
+
+      - name: Probar arranque con BIOS y UEFI
+        run: make test
+
+      - name: Guardar la ISO
+        uses: actions/upload-artifact@v4
+        with:
+          name: mone-iso
+          path: build/mone.iso
