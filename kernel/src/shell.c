@@ -95,7 +95,8 @@ static void cmd_help(void) {
             "  programas           lista los programas incluidos\n"
             "  ejecutar <programa> pone en marcha un programa (sin esperar)\n"
             "  esperar <programa>  lo pone en marcha y espera a que termine\n"
-            "                      (nombre incluido, o ruta en el disco: /programas/saludo.elf)\n"
+            "                      (nombre incluido, o ruta en el disco: /programas/saludo.elf;\n"
+            "                       tambien programas de Windows: esperar hola.exe)\n"
             "  dir [ruta]          lista una carpeta del disco\n"
             "  leer <archivo>      muestra un archivo de texto\n"
             "  escribir <archivo> <texto>   crea o reemplaza un archivo de texto\n"
@@ -149,7 +150,7 @@ static struct process *start(const char *name) {
     const char *parts[3] = { "", name, "" };
     if (!has_char(name, '/')) {
         parts[0] = "/programas/";
-        parts[2] = ".elf";
+        parts[2] = has_char(name, '.') ? "" : ".elf"; /* "hola.exe" va tal cual. */
     }
     for (int i = 0; i < 3; i++) {
         for (const char *c = parts[i]; *c != '\0' && len + 1 < sizeof(path); c++) {

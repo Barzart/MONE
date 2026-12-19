@@ -33,14 +33,22 @@ El plan completo (arquitectura, etapas, herramientas, licencia y comparación co
   - Reloj de la PC (fecha y hora de los archivos).
   - Comandos nuevos: `escribir`, `agregar`, `copiar`, `mover`, `borrar`, `carpeta`, `espacio`, `suma`, `fecha`.
 
-Con esto la etapa 4 del plan está completa. Siguiente: **Hito 2, el primer .exe** (cargador PE y un ntdll mínimo para que un programa de consola de Windows imprima texto en MONE).
+- **Hito 2: primer .exe de Windows.**
+  - Cargador de programas de Windows (formato PE de 64 bits, `.exe` y `.dll`): secciones, reubicaciones, importaciones por nombre y por número, y funciones reenviadas entre DLL.
+  - `ntdll.dll` y `kernel32.dll` propias de MONE (mínimas), en `/sistema/` del disco.
+  - Bloque del hilo (TEB) y del proceso (PEB) en `gs`, como esperan los programas de Windows.
+  - Registros SSE guardados en cada cambio de programa.
+  - `hola.exe`, compilado con MinGW igual que un programa para Windows, escribe en la consola de MONE: `esperar hola.exe`.
+  - Si un programa usa una función que MONE todavía no tiene, lo dice con su nombre en lugar de fallar.
+
+Siguiente según el plan: integrar Wine (sus DLL de Win32 sobre el ntdll de MONE).
 
 ## Compilar y probar
 
 Hace falta Linux (o WSL2 en Windows) con estas herramientas:
 
 ```sh
-sudo apt install clang lld make git xorriso qemu-system-x86 ovmf python3 mtools dosfstools ntfs-3g
+sudo apt install clang lld make git xorriso qemu-system-x86 ovmf python3 mtools dosfstools ntfs-3g gcc-mingw-w64-x86-64
 ```
 
 Luego:
@@ -51,7 +59,7 @@ make           # compila el kernel y crea build/mone.iso
 make disks     # crea discos de prueba FAT32 (MBR y GPT) y NTFS en build/ (NTFS usa sudo y ntfs-3g)
 make run-bios  # arranca en QEMU con BIOS
 make run-uefi  # arranca en QEMU con UEFI
-make test      # arranca con BIOS, UEFI y 4 CPU/4 GiB; prueba procesos, teclado, consola, discos SATA y NVMe, FAT y NTFS
+make test      # arranca con BIOS, UEFI y 4 CPU/4 GiB; prueba procesos, teclado, consola, discos SATA y NVMe, FAT y NTFS, y programas .exe
 ```
 
 La ISO `build/mone.iso` también se puede grabar en un USB para probar en una PC real, y abre la consola de comandos de MONE. El teclado usa la distribución latinoamericana (ñ, tildes y AltGr).

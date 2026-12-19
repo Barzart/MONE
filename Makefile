@@ -33,11 +33,24 @@ USER_PROGS := $(shell sed -n 's/^PROGRAM.\([a-z_0-9]*\),.*/\1/p' kernel/src/prog
 USER_ELFS  := $(patsubst %,$(BUILD)/user/%.elf,$(USER_PROGS))
 # Programas que solo van en el disco de prueba, no dentro del kernel.
 DISK_ONLY_PROGS := saludo archivos
+# Compatibilidad con Windows: DLL propias de MONE (clang, destino MinGW) y
+# programas .exe de prueba compilados con MinGW (gcc), como cualquier .exe.
+WIN_DLLS := ntdll kernel32
+WIN_EXES := hola vuelve flotante falta
+WIN_CC   := x86_64-w64-mingw32-gcc
+WIN_DLL_CFLAGS := --target=x86_64-w64-mingw32 -std=c17 -O2 -Wall -Wextra \
+    -ffreestanding -fno-builtin -fno-stack-protector -mno-stack-arg-probe -nostdlib
+WIN_DLL_FILES := $(patsubst %,$(BUILD)/win/%.dll,$(WIN_DLLS))
+WIN_EXE_FILES := $(patsubst %,$(BUILD)/win/%.exe,$(WIN_EXES))
+
 DISK_FILES := docs/leeme-disco.txt=/leeme.txt \
     $(foreach p,$(USER_PROGS) $(DISK_ONLY_PROGS),$(BUILD)/user/$(p).elf=/programas/$(p).elf) \
+    $(foreach d,$(WIN_DLLS),$(BUILD)/win/$(d).dll=/sistema/$(d).dll) \
+    $(foreach e,$(WIN_EXES),$(BUILD)/win/$(e).exe=/programas/$(e).exe) \
     docs/plan.md="/documentos/plan de MONE.md"
 DISK_DEPS := docs/leeme-disco.txt docs/plan.md scripts/make-disk.py \
-    $(patsubst %,$(BUILD)/user/%.elf,$(USER_PROGS) $(DISK_ONLY_PROGS))
+    $(patsubst %,$(BUILD)/user/%.elf,$(USER_PROGS) $(DISK_ONLY_PROGS)) \
+    $(WIN_DLL_FILES) $(WIN_EXE_FILES)
 USER_CFLAGS := \
     --target=x86_64-unknown-elf -std=c17 -O2 -Wall -Wextra \
     -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -fno-pie \
@@ -77,6 +90,23 @@ $(BUILD)/user/%.elf: user/%.c user/lib/mone.c user/lib/mone.h user/user.ld
 	$(CC) $(USER_CFLAGS) -c user/lib/mone.c -o $(BUILD)/user/$*-mone.o
 	$(LD) -nostdlib -static -z max-page-size=0x1000 -T user/user.ld \
 	    $(BUILD)/user/$*.o $(BUILD)/user/$*-mone.o -o $@
+
+$(BUILD)/win/ntdll.dll: user/win/ntdll.c user/win/mone-syscall.h
+	@mkdir -p $(dir $@)
+	$(CC) $(WIN_DLL_CFLAGS) -shared -fuse-ld=lld -Wl,--entry=DllMainCRTStartup \
+	    -Wl,--out-implib,$(BUILD)/win/libntdll.a $< -o $@
+
+$(BUILD)/win/kernel32.dll: user/win/kernel32.c user/win/kernel32.def $(BUILD)/win/ntdll.dll
+	@mkdir -p $(dir $@)
+	$(CC) $(WIN_DLL_CFLAGS) -shared -fuse-ld=lld -Wl,--entry=DllMainCRTStartup \
+	    -Wl,--out-implib,$(BUILD)/win/libkernel32.a user/win/kernel32.c user/win/kernel32.def \
+	    -L$(BUILD)/win -lntdll -o $@
+
+# Los .exe se enlazan con las bibliotecas de importación de MinGW, no con las
+# de MONE: así son iguales a los que se harían para Windows.
+$(BUILD)/win/%.exe: user/win/%.c
+	@mkdir -p $(dir $@)
+	$(WIN_CC) -O2 -Wall -nostdlib -e inicio $< -lkernel32 -o $@
 
 $(BUILD)/gen/programs.S: kernel/src/programs.def
 	@mkdir -p $(dir $@)

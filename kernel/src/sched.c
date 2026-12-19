@@ -61,6 +61,36 @@ static struct thread *pick_next(void) {
     return idle_thread;
 }
 
+/* Estado inicial de los registros x87/SSE de un hilo nuevo (tras fninit). */
+static uint8_t fpu_initial[512] __attribute__((aligned(16)));
+
+/* Los programas usan SSE (los de Windows siempre: es parte de x86-64). El
+ * kernel se compila sin SSE, así que basta con guardar y restaurar estos
+ * registros al cambiar de hilo. */
+static void fpu_init(void) {
+    uint64_t cr0, cr4;
+    __asm__ volatile ("mov %%cr0, %0" : "=r"(cr0));
+    cr0 &= ~(1ull << 2);  /* EM: sin emulación */
+    cr0 |= (1ull << 1);   /* MP */
+    cr0 &= ~(1ull << 3);  /* TS */
+    __asm__ volatile ("mov %0, %%cr0" : : "r"(cr0));
+    __asm__ volatile ("mov %%cr4, %0" : "=r"(cr4));
+    cr4 |= (1ull << 9) | (1ull << 10); /* OSFXSR, OSXMMEXCPT */
+    __asm__ volatile ("mov %0, %%cr4" : : "r"(cr4));
+    __asm__ volatile ("fninit");
+    uint32_t mxcsr = 0x1f80; /* Todas las excepciones de coma flotante enmascaradas. */
+    __asm__ volatile ("ldmxcsr %0" : : "m"(mxcsr));
+    __asm__ volatile ("fxsave %0" : "=m"(fpu_initial));
+}
+
+static bool fpu_alloc(struct thread *t) {
+    t->fpu_alloc = kmalloc(512 + 16);
+    if (t->fpu_alloc == NULL) return false;
+    t->fpu = (uint8_t *)(((uint64_t)t->fpu_alloc + 15) & ~15ull);
+    for (int i = 0; i < 512; i++) t->fpu[i] = fpu_initial[i];
+    return true;
+}
+
 static void schedule(void) {
     uint64_t flags = irq_save();
     struct thread *next = pick_next();
@@ -76,7 +106,11 @@ static void schedule(void) {
             gdt_set_kernel_stack(next->kstack_top);
             cpu_local.kernel_stack = next->kstack_top;
         }
+        if (prev->fpu != NULL) __asm__ volatile ("fxsave (%0)" : : "r"(prev->fpu) : "memory");
+        if (next->fpu != NULL) __asm__ volatile ("fxrstor (%0)" : : "r"(next->fpu) : "memory");
         vmm_switch_space(next->process != NULL ? process_space(next->process) : vmm_kernel_space());
+        /* GS del programa: los de Windows tienen ahí su TEB. */
+        wrmsr(0xc0000101, next->process != NULL ? next->process->gs_base : 0); /* IA32_GS_BASE */
         switch_context(&prev->rsp, next->rsp);
     }
     irq_restore(flags);
@@ -96,6 +130,7 @@ static void reap(void) {
                 process_release(t->process);
             }
             kfree(t->kstack);
+            kfree(t->fpu_alloc);
             kfree(t);
             flags = irq_save();
             link = &all_threads;
@@ -115,6 +150,7 @@ static void idle_loop(void *arg) {
 }
 
 void sched_init(void) {
+    fpu_init();
     copy_name(boot_thread.name, "consola");
     boot_thread.id = next_id++;
     boot_thread.state = THREAD_RUNNING;
@@ -132,6 +168,11 @@ struct thread *thread_create(const char *name, thread_entry entry, void *arg, st
     struct thread *t = kzalloc(sizeof(*t));
     void *stack = kmalloc(KERNEL_STACK_SIZE);
     if (t == NULL || stack == NULL) {
+        kfree(t);
+        kfree(stack);
+        return NULL;
+    }
+    if (process != NULL && !fpu_alloc(t)) {
         kfree(t);
         kfree(stack);
         return NULL;

@@ -22,6 +22,9 @@ struct process {
     uint64_t space;      /* Tabla principal de páginas del proceso. */
     uint64_t entry;
     uint64_t user_stack_top;
+    uint64_t user_rsp;   /* Pila al entrar por primera vez en modo usuario. */
+    uint64_t entry_arg;  /* Valor de rcx al entrar (programas de Windows: el PEB). */
+    uint64_t gs_base;    /* Programas de Windows: dirección del TEB (gs:0). */
     enum process_state state;
     int exit_code;
     struct thread *thread;

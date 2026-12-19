@@ -123,6 +123,24 @@ probar() {
     fi
 
     if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
+        teclear "$sock" "esperar hola.exe"
+        esperar "$log" "(hola) termino con codigo 0" || resultado="FALLO (no ejecuto el .exe de Windows)"
+    fi
+    if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
+        teclear "$sock" "esperar vuelve.exe"
+        esperar "$log" "(vuelve) termino con codigo 42" || resultado="FALLO (.exe sin DLL)"
+    fi
+    if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
+        teclear "$sock" "ejecutar flotante.exe"
+        teclear "$sock" "esperar flotante.exe"
+        esperar "$log" "(flotante) termino con codigo 0" || resultado="FALLO (registros SSE)"
+        if grep -q "INCORRECTO" "$log"; then resultado="FALLO (registros SSE mezclados)"; fi
+    fi
+    if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
+        teclear "$sock" "esperar falta.exe"
+        esperar "$log" "necesita Beep de KERNEL32.dll" || resultado="FALLO (no aviso de una funcion que falta)"
+    fi
+    if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
         teclear "$sock" "esperar archivos"
         esperar "$log" "(archivos) termino con codigo 0" || resultado="FALLO (un programa no pudo usar archivos)"
     fi
