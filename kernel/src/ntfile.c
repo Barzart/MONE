@@ -95,7 +95,8 @@ static void read_line(void) {
     for (;;) {
         char c = keyboard_read_char();
         if (c == 0) {
-            thread_sleep_ms(10);
+            if (thread_current()->kill_pending) return; /* Terminan el programa. */
+            nt_sleep_ms(10);
             continue;
         }
         if (c == '\b') {

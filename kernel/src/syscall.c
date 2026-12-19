@@ -219,7 +219,8 @@ void syscall_dispatch(struct interrupt_frame *f) {
     struct process *p = process_current();
     if (p->windows) {
         nt_syscall(f);
-        return;
+    } else {
+        f->rax = (uint64_t)mone_syscall(f->rax, f->rdi, f->rsi, f->rdx);
     }
-    f->rax = (uint64_t)mone_syscall(f->rax, f->rdi, f->rsi, f->rdx);
+    process_user_return();
 }

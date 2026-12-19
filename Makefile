@@ -40,10 +40,10 @@ DISK_ONLY_PROGS := saludo archivos
 # como cualquier programa de Windows.
 WINE_VERSION := 11.0
 WINE_DIR := $(BUILD)/wine
-WINE_DLLS := ntdll kernelbase kernel32 msvcrt ucrtbase apisetschema
+WINE_DLLS := ntdll kernelbase kernel32 msvcrt ucrtbase apisetschema advapi32 sechost
 WINE_NLS := locale l_intl sortdefault c_437 c_850 c_1252 c_20127 normnfc normnfd normnfkc normnfkd normidna
 WINE_STAMP := $(WINE_DIR)/VERSION
-WIN_EXES := hola vuelve flotante falta holamundo
+WIN_EXES := hola vuelve flotante falta holamundo hilos registro
 WIN_CC   := x86_64-w64-mingw32-gcc
 WIN_EXE_FILES := $(patsubst %,$(BUILD)/win/%.exe,$(WIN_EXES))
 
@@ -103,9 +103,9 @@ wine: $(WINE_STAMP)
 
 # Los .exe se enlazan con las bibliotecas de importación de MinGW: así son
 # iguales a los que se harían para Windows. hola, vuelve y flotante no usan
-# la biblioteca de C (empiezan en "inicio"); holamundo es un programa de C
-# normal, con printf de msvcrt.dll.
-$(BUILD)/win/holamundo.exe: user/win/holamundo.c
+# la biblioteca de C (empiezan en "inicio"); holamundo, hilos y registro son programas
+# de C normales, con printf de msvcrt.dll.
+$(BUILD)/win/holamundo.exe $(BUILD)/win/hilos.exe $(BUILD)/win/registro.exe: $(BUILD)/win/%.exe: user/win/%.c
 	@mkdir -p $(dir $@)
 	$(WIN_CC) -O2 -Wall $< -o $@
 

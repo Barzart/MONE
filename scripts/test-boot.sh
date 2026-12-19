@@ -13,7 +13,8 @@
 #      acentos, se lista una carpeta y se ejecuta un programa que solo existe
 #      en el disco,
 #   6. con disco: corren programas de Windows (.exe) con las DLL de Wine
-#      (kernel32, msvcrt), incluido un "hola mundo" con printf y archivos.
+#      (kernel32, msvcrt, advapi32), incluido un "hola mundo" con printf y
+#      archivos, un programa con varios hilos y otro que usa el registro.
 # Uso: scripts/test-boot.sh <ruta-iso> <ruta-ovmf>
 set -u
 
@@ -147,6 +148,16 @@ probar() {
         teclear "$sock" "esperar holamundo.exe"
         esperar "$log" "Hola, mundo desde printf en MONE." || resultado="FALLO (printf de msvcrt de Wine)"
         esperar "$log" "(holamundo) termino con codigo 0" || resultado="FALLO (holamundo.exe no uso bien archivos)"
+    fi
+    if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
+        teclear "$sock" "esperar hilos.exe"
+        esperar "$log" "Hilos: todo correcto" || resultado="FALLO (hilos de un programa de Windows)"
+        esperar "$log" "(hilos) termino con codigo 0" || resultado="FALLO (no termino el programa con varios hilos)"
+    fi
+    if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
+        teclear "$sock" "esperar registro.exe"
+        esperar "$log" "Registro: todo correcto" || resultado="FALLO (registro de Windows)"
+        esperar "$log" "(registro) termino con codigo 0" || resultado="FALLO (registro.exe)"
     fi
     if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
         teclear "$sock" "esperar archivos"

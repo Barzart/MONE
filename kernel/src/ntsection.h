@@ -70,11 +70,15 @@ struct nt_thread {
     struct process *process;
     int tid;
     uint64_t teb;
+    uint64_t stack;         /* Pila reservada por el kernel (0: la del hilo principal). */
+    uint64_t start;         /* Función con la que empezó (para ThreadQuerySetWin32StartAddress). */
     bool exited;
     uint32_t exit_status;
 };
 
 /* Lee el archivo del handle para una sección. */
+void nt_wake_waiters(struct process *p);
+
 ntstatus nt_file_section_data(struct process *p, uint64_t file_handle, struct nt_section *s);
 ntstatus nt_map_section(struct process *p, struct nt_section *s, uint64_t *base, uint64_t offset,
                         uint64_t *view_size, uint32_t prot);

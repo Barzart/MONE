@@ -254,7 +254,29 @@ struct ntobj *nt_thread_object(struct thread *t) {
     return t->ntobj;
 }
 
+void nt_thread_exit(struct thread *t, uint32_t status, bool last) {
+    nt_unlock(t->process); /* Si el hilo termina en medio de una llamada. */
+    struct nt_thread *nt = (struct nt_thread *)nt_thread_object(t);
+    if (nt == NULL) return;
+    uint64_t flags;
+    __asm__ volatile ("pushfq; popq %0; cli" : "=r"(flags) : : "memory");
+    nt->exited = true;
+    nt->exit_status = status;
+    nt->thread = NULL;
+    t->ntobj = NULL;
+    if (flags & 0x200) __asm__ volatile ("sti");
+    nt_wake_waiters(nt->process); /* Quien espera a este hilo puede seguir. */
+    if (!last && nt->process->space != 0) {
+        /* La pila y el TEB que reservó el kernel ya no hacen falta. */
+        struct uvm_region *r;
+        if (nt->stack != 0 && (r = uvm_find(nt->process, nt->stack)) != NULL) uvm_release(nt->process, r);
+        if (nt->stack != 0 && (r = uvm_find(nt->process, nt->teb)) != NULL) uvm_release(nt->process, r);
+    }
+    ntobj_unref(&nt->obj);
+}
+
 void nt_process_cleanup(struct process *p) {
+    uint64_t flags = sched_lock();
     for (struct thread *t = sched_threads(); t != NULL; t = t->next) {
         if (t->process == p && t->ntobj != NULL) {
             struct nt_thread *nt = (struct nt_thread *)t->ntobj;
@@ -265,6 +287,7 @@ void nt_process_cleanup(struct process *p) {
             ntobj_unref(&nt->obj);
         }
     }
+    sched_unlock(flags);
     nt_handles_close_all(p);
     uvm_destroy(p);
 }
@@ -423,6 +446,60 @@ static struct process *fail(struct process *p, const char *why) {
     return NULL;
 }
 
+/* Llena el TEB de un hilo (el id del hilo se escribe después). */
+static bool write_teb(struct process *p, uint64_t teb, uint64_t stack, uint64_t stack_top) {
+    uint8_t *b = kzalloc(TEB_SIZE);
+    if (b == NULL) return false;
+    put64(b + TEB_STACK_BASE, stack_top);
+    put64(b + TEB_STACK_LIMIT, stack);
+    put64(b + TEB_SELF, teb);
+    put64(b + TEB_PEB, p->peb);
+    put64(b + TEB_ACTCTX_STACK_PTR, teb + TEB_ACTCTX_STACK);
+    put64(b + TEB_ACTCTX_STACK + 8, teb + TEB_ACTCTX_STACK + 8);   /* FrameListCache vacía */
+    put64(b + TEB_ACTCTX_STACK + 16, teb + TEB_ACTCTX_STACK + 8);
+    put16(b + TEB_STATIC_UNICODE + 2, 261 * 2);
+    put64(b + TEB_STATIC_UNICODE + 8, teb + TEB_STATIC_UNICODE_BUFFER);
+    put64(b + TEB_DEALLOCATION_STACK, stack);
+    put64(b + TEB_CLIENT_ID, (uint64_t)p->pid);
+    bool ok = uvm_write(p, teb, b, TEB_SIZE);
+    kfree(b);
+    return ok;
+}
+
+/* Contexto inicial de un hilo en lo alto de su pila (lo que NtContinue
+ * restaura al final de LdrInitializeThunk): RtlUserThreadStart(rcx, rdx).
+ * Devuelve su dirección, o 0. */
+static uint64_t write_start_context(struct process *p, uint64_t stack_top, uint64_t rcx, uint64_t rdx) {
+    uint8_t *b = kzalloc(CTX_SIZE);
+    if (b == NULL) return 0;
+    uint64_t rsp = stack_top - 0x28;
+    put32(b + CTX_FLAGS, CONTEXT_FULL);
+    put32(b + CTX_MXCSR, 0x1f80);
+    put16(b + CTX_SEGCS, (uint16_t)USER_CS);
+    put16(b + CTX_SEGDS, (uint16_t)USER_SS);
+    put16(b + CTX_SEGES, (uint16_t)USER_SS);
+    put16(b + CTX_SEGSS, (uint16_t)USER_SS);
+    put32(b + CTX_EFLAGS, 0x200);
+    put64(b + 0x80, rcx);                      /* Rcx */
+    put64(b + 0x88, rdx);                      /* Rdx */
+    put64(b + CTX_RSP, rsp);
+    put64(b + CTX_RIP, p->nt_user_start);
+    put16(b + CTX_FLTSAVE, 0x27f);             /* ControlWord */
+    put32(b + CTX_FLTSAVE + 0x18, 0x1f80);     /* MxCsr */
+    uint64_t ctx = ((rsp & ~15ull) - CTX_SIZE) & ~15ull;
+    bool ok = uvm_write(p, ctx, b, CTX_SIZE);
+    kfree(b);
+    return ok ? ctx : 0;
+}
+
+/* Tamaño de la pila de un hilo: el pedido, o el del .exe, dentro de límites. */
+static uint64_t stack_size_for(struct process *p, uint64_t requested) {
+    uint64_t size = requested != 0 ? requested : get64(p->image_info + 0x10);
+    if (size < 256 * 1024) size = 256 * 1024;
+    if (size > 8 * 1024 * 1024) size = 8 * 1024 * 1024;
+    return (size + 0xffff) & ~0xffffull;
+}
+
 struct process *nt_spawn(const char *name, const char *path, const void *data, size_t size) {
     if (!usd_init()) return NULL;
     struct process *p = process_create(name);
@@ -484,10 +561,7 @@ struct process *nt_spawn(const char *name, const char *path, const void *data, s
     put64(p->image_info, entry);
 
     /* Pila del hilo principal. */
-    uint64_t stack_size = get64(p->image_info + 0x10);
-    if (stack_size < 256 * 1024) stack_size = 256 * 1024;
-    if (stack_size > 8 * 1024 * 1024) stack_size = 8 * 1024 * 1024;
-    stack_size = (stack_size + 0xffff) & ~0xffffull;
+    uint64_t stack_size = stack_size_for(p, 0);
     uint64_t stack = uvm_alloc(p, stack_size, PAGE_READWRITE);
     if (stack == 0) return fail(p, "falta memoria para la pila");
     uint64_t stack_top = stack + stack_size;
@@ -546,40 +620,12 @@ struct process *nt_spawn(const char *name, const char *path, const void *data, s
     }
     p->peb = peb;
 
-    memset(b, 0, TEB_SIZE);
-    put64(b + TEB_STACK_BASE, stack_top);
-    put64(b + TEB_STACK_LIMIT, stack);
-    put64(b + TEB_SELF, teb);
-    put64(b + TEB_PEB, peb);
-    put64(b + TEB_ACTCTX_STACK_PTR, teb + TEB_ACTCTX_STACK);
-    put64(b + TEB_ACTCTX_STACK + 8, teb + TEB_ACTCTX_STACK + 8);   /* FrameListCache vacía */
-    put64(b + TEB_ACTCTX_STACK + 16, teb + TEB_ACTCTX_STACK + 8);
-    put16(b + TEB_STATIC_UNICODE + 2, 261 * 2);
-    put64(b + TEB_STATIC_UNICODE + 8, teb + TEB_STATIC_UNICODE_BUFFER);
-    put64(b + TEB_DEALLOCATION_STACK, stack);
-    put64(b + TEB_CLIENT_ID, (uint64_t)p->pid);
-    uvm_write(p, teb, b, TEB_SIZE);
-
-    /* Contexto inicial (lo que NtContinue restaura al final de
-     * LdrInitializeThunk): RtlUserThreadStart(entrada, PEB). */
-    memset(b, 0, CTX_SIZE);
-    uint64_t rsp = stack_top - 0x28;
-    put32(b + CTX_FLAGS, CONTEXT_FULL);
-    put32(b + CTX_MXCSR, 0x1f80);
-    put16(b + CTX_SEGCS, (uint16_t)USER_CS);
-    put16(b + CTX_SEGDS, (uint16_t)USER_SS);
-    put16(b + CTX_SEGES, (uint16_t)USER_SS);
-    put16(b + CTX_SEGSS, (uint16_t)USER_SS);
-    put32(b + CTX_EFLAGS, 0x200);
-    put64(b + 0x80, entry);                    /* Rcx */
-    put64(b + 0x88, peb);                      /* Rdx */
-    put64(b + CTX_RSP, rsp);
-    put64(b + CTX_RIP, ntdll_base + user_start);
-    put16(b + CTX_FLTSAVE, 0x27f);             /* ControlWord */
-    put32(b + CTX_FLTSAVE + 0x18, 0x1f80);     /* MxCsr */
-    uint64_t ctx = ((rsp & ~15ull) - CTX_SIZE) & ~15ull;
-    uvm_write(p, ctx, b, CTX_SIZE);
     kfree(b);
+    p->nt_thread_entry = ntdll_base + ldr_init;
+    p->nt_user_start = ntdll_base + user_start;
+    if (!write_teb(p, teb, stack, stack_top)) return fail(p, "falta memoria");
+    uint64_t ctx = write_start_context(p, stack_top, entry, peb);
+    if (ctx == 0) return fail(p, "falta memoria");
 
     p->entry = ntdll_base + ldr_init;
     p->entry_arg = ctx;
@@ -606,22 +652,132 @@ ntstatus nt_NtTerminateProcess(struct interrupt_frame *f, const uint64_t *a) {
     (void)f;
     struct process *p = process_current();
     if (a[0] != 0 && nt_handle_get(p, a[0], NT_PROCESS) != p->self) return STATUS_ACCESS_DENIED;
-    /* handle 0: ntdll avisa de que va a terminar; el proceso sigue. */
+    if (!p->terminating) {
+        p->terminating = true;
+        p->exit_code = (int)(uint32_t)a[1];
+        p->nt_exit_status = (uint32_t)a[1];
+    }
+    /* handle 0: terminan los demás hilos; este sigue para despedirse de las DLL. */
+    process_kill_others();
     if (a[0] == 0) return STATUS_SUCCESS;
-    p->nt_exit_status = (uint32_t)a[1];
-    process_exit((int)(uint32_t)a[1]);
+    process_exit(p->exit_code);
 }
 
-/* NtTerminateThread(handle, status): solo hay un hilo por proceso todavía. */
+/* NtTerminateThread(handle, status) */
 ntstatus nt_NtTerminateThread(struct interrupt_frame *f, const uint64_t *a) {
     (void)f;
     struct process *p = process_current();
-    if (a[0] != 0 && a[0] != NT_CURRENT_THREAD
-        && nt_handle_get(p, a[0], NT_THREAD) != thread_current()->ntobj) {
-        return STATUS_ACCESS_DENIED;
+    struct thread *self = thread_current();
+    struct nt_thread *target = NULL;
+    if (a[0] != 0 && a[0] != NT_CURRENT_THREAD) {
+        target = (struct nt_thread *)nt_handle_get(p, a[0], NT_THREAD);
+        if (target == NULL) return STATUS_INVALID_HANDLE;
     }
-    p->nt_exit_status = (uint32_t)a[1];
-    process_exit((int)(uint32_t)a[1]);
+    if (target == NULL || target->thread == self) {
+        process_thread_exit((int)(uint32_t)a[1]);
+    }
+    if (target->process != p) return STATUS_ACCESS_DENIED;
+    if (target->exited || target->thread == NULL) return STATUS_SUCCESS;
+    /* Otro hilo: termina él mismo en cuanto vuelva hacia el programa. */
+    target->thread->kill_code = (int)(uint32_t)a[1];
+    target->thread->kill_pending = true;
+    thread_wake(target->thread);
+    return STATUS_SUCCESS;
+}
+
+/* NtCreateThreadEx(*handle, access, attr, process, start, param, flags,
+ *                  zero_bits, stack_commit, stack_reserve, attr_list) */
+ntstatus nt_NtCreateThreadEx(struct interrupt_frame *f, const uint64_t *a) {
+    (void)f;
+    struct process *p = process_current();
+    if (nt_handle_get(p, a[3], NT_PROCESS) != p->self) return STATUS_NOT_IMPLEMENTED;
+    uint32_t flags = (uint32_t)a[6];
+    if (!user_range_ok(a[4], 1)) return STATUS_INVALID_PARAMETER;
+    /* Cada hilo usa memoria del kernel: un programa no puede crear sin fin. */
+    if (p->live_threads >= NT_MAX_THREADS) return STATUS_INSUFFICIENT_RESOURCES;
+    uint64_t stack_size = stack_size_for(p, a[9]);
+    uint64_t stack = uvm_alloc(p, stack_size, PAGE_READWRITE);
+    uint64_t teb = uvm_alloc(p, TEB_BLOCK, PAGE_READWRITE);
+    ntstatus st = STATUS_NO_MEMORY;
+    struct thread *t = NULL;
+    struct nt_thread *nt = NULL;
+    uint64_t ctx;
+    if (stack == 0 || teb == 0 || !write_teb(p, teb, stack, stack + stack_size)) goto fail;
+    if ((ctx = write_start_context(p, stack + stack_size, a[4], a[5])) == 0) goto fail;
+    t = process_add_thread(p, p->nt_thread_entry, ctx - 8, ctx, teb);
+    if (t == NULL) goto fail;
+    uint64_t tid = (uint64_t)t->id;
+    uvm_write(p, teb + TEB_CLIENT_ID + 8, &tid, 8);
+    nt = (struct nt_thread *)nt_thread_object(t);
+    if (nt == NULL) {
+        t->kill_pending = true;     /* Nunca llega a correr código del programa. */
+        thread_wake(t);
+        return STATUS_NO_MEMORY;
+    }
+    nt->stack = stack;
+    nt->start = a[4];
+    st = nt_return_handle(p, &nt->obj, a[0]);
+    if (st != STATUS_SUCCESS) {
+        t->kill_pending = true;
+        thread_wake(t);
+        return st;
+    }
+    /* Lista de atributos: el programa puede pedir el id del hilo y su TEB. */
+    uint64_t total;
+    if (a[10] != 0 && get_user64(a[10], &total) && total >= 8) {
+        uint64_t count = (total - 8) / 32;
+        if (count > 16) count = 16;
+        for (uint64_t i = 0; i < count; i++) {
+            uint64_t e[4]; /* Attribute, Size, ValuePtr, ReturnLength */
+            if (!copy_from_user(e, a[10] + 8 + i * 32, sizeof(e))) break;
+            uint64_t value[2] = { (uint64_t)p->pid, tid };
+            size_t n = 0;
+            if (e[0] == 0x10003) n = 16;                          /* PS_ATTRIBUTE_CLIENT_ID */
+            else if (e[0] == 0x10004) { value[0] = teb; n = 8; }  /* PS_ATTRIBUTE_TEB_ADDRESS */
+            if (n == 0) continue;
+            if (e[1] < n) n = e[1];
+            copy_to_user(e[2], value, n);
+            if (e[3] != 0) put_user64(e[3], n);
+        }
+    }
+    if (flags & 1) t->suspend_count = 1;  /* THREAD_CREATE_FLAGS_CREATE_SUSPENDED */
+    thread_wake(t);
+    return STATUS_SUCCESS;
+fail:
+    if (stack != 0) uvm_release(p, uvm_find(p, stack));
+    if (teb != 0) uvm_release(p, uvm_find(p, teb));
+    return st;
+}
+
+static struct nt_thread *thread_obj(uint64_t handle);
+
+/* NtSuspendThread(handle, *prev) y NtResumeThread(handle, *prev) */
+static ntstatus suspend_resume(const uint64_t *a, bool suspend) {
+    struct nt_thread *nt = thread_obj(a[0]);
+    if (nt == NULL) return STATUS_INVALID_HANDLE;
+    if (nt->process != process_current()) return STATUS_ACCESS_DENIED;
+    if (nt->exited || nt->thread == NULL) return STATUS_THREAD_IS_TERMINATING;
+    struct thread *t = nt->thread;
+    uint32_t prev = t->suspend_count;
+    if (suspend) {
+        if (prev >= 127) return STATUS_SUSPEND_COUNT_EXCEEDED;
+        t->suspend_count = prev + 1; /* Se detiene al volver hacia el programa. */
+    } else if (prev > 0) {
+        t->suspend_count = prev - 1;
+        if (prev == 1) thread_wake(t);
+    }
+    if (a[1] != 0 && !put_user32(a[1], prev)) return STATUS_ACCESS_VIOLATION;
+    return STATUS_SUCCESS;
+}
+
+ntstatus nt_NtSuspendThread(struct interrupt_frame *f, const uint64_t *a) {
+    (void)f;
+    return suspend_resume(a, true);
+}
+
+ntstatus nt_NtResumeThread(struct interrupt_frame *f, const uint64_t *a) {
+    (void)f;
+    return suspend_resume(a, false);
 }
 
 /* --- Contexto de los registros --- */
@@ -995,10 +1151,10 @@ ntstatus nt_NtQueryInformationThread(struct interrupt_frame *f, const uint64_t *
         put32(b + 0x2c, 8);
         return put_info(a[2], a[3], a[4], b, 0x30);
     case 9:  /* ThreadQuerySetWin32StartAddress */
-        put64(b, get64(t->process->image_info));
+        put64(b, t->start != 0 ? t->start : get64(t->process->image_info));
         return put_info(a[2], a[3], a[4], b, 8);
     case 12: /* ThreadAmILastThread */
-        put32(b, 1);
+        put32(b, t->process->live_threads <= 1);
         return put_info(a[2], a[3], a[4], b, 4);
     case 20: /* ThreadIsTerminated */
         put32(b, t->exited);
@@ -1041,12 +1197,26 @@ ntstatus nt_NtGetNextThread(struct interrupt_frame *f, const uint64_t *a) {
     struct ntobj *prev = a[1] != 0 ? nt_handle_get(p, a[1], NT_THREAD) : NULL;
     if (a[1] != 0 && prev == NULL) return STATUS_INVALID_HANDLE;
     bool passed = prev == NULL;
+    struct ntobj *found = NULL;
+    ntstatus st = STATUS_NO_MORE_ENTRIES;
+    uint64_t flags = sched_lock();
     for (struct thread *t = sched_threads(); t != NULL; t = t->next) {
         if (t->process != p || t->state == THREAD_DEAD) continue;
         struct ntobj *o = nt_thread_object(t);
-        if (o == NULL) return STATUS_NO_MEMORY;
-        if (passed) return nt_return_handle(p, o, a[5]);
+        if (o == NULL) {
+            st = STATUS_NO_MEMORY;
+            break;
+        }
+        if (passed) {
+            found = o;
+            ntobj_ref(o);
+            break;
+        }
         if (o == prev) passed = true;
     }
-    return STATUS_NO_MORE_ENTRIES;
+    sched_unlock(flags);
+    if (found == NULL) return st;
+    st = nt_return_handle(p, found, a[5]);
+    ntobj_unref(found);
+    return st;
 }

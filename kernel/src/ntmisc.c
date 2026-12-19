@@ -348,25 +348,7 @@ ntstatus nt_NtGetNlsSectionPtr(struct interrupt_frame *f, const uint64_t *a) {
     return map_nls(name, a[3], a[4], true);
 }
 
-/* --- Registro (todavía no existe) --- */
 
-ntstatus nt_NtOpenKey(struct interrupt_frame *f, const uint64_t *a) {
-    (void)f;
-    (void)a;
-    return STATUS_OBJECT_NAME_NOT_FOUND;
-}
-
-ntstatus nt_NtOpenKeyEx(struct interrupt_frame *f, const uint64_t *a) {
-    (void)f;
-    (void)a;
-    return STATUS_OBJECT_NAME_NOT_FOUND;
-}
-
-ntstatus nt_NtCreateKey(struct interrupt_frame *f, const uint64_t *a) {
-    (void)f;
-    (void)a;
-    return STATUS_ACCESS_DENIED;
-}
 
 /* --- Directorios de objetos (\KnownDlls...) --- */
 

@@ -31,7 +31,9 @@ static void copy_name(char *dst, const char *src) {
 
 /* Primer código del hilo de un proceso: salta a modo usuario con iretq. */
 static void enter_user_mode(void *arg) {
-    struct process *p = arg;
+    (void)arg;
+    process_user_return(); /* Pudo pedirse que termine antes de empezar. */
+    struct thread *t = thread_current();
     cpu_disable_interrupts();
     __asm__ volatile (
         "pushq %0\n\t"   /* SS */
@@ -47,8 +49,8 @@ static void enter_user_mode(void *arg) {
         "xorl %%ebp, %%ebp\n\t"
         "iretq"
         :
-        : "i"((uint64_t)(GDT_USER_DATA | 3)), "r"(p->user_rsp),
-          "i"((uint64_t)(GDT_USER_CODE | 3)), "r"(p->entry), "c"(p->entry_arg)
+        : "i"((uint64_t)(GDT_USER_DATA | 3)), "r"(t->user_rsp),
+          "i"((uint64_t)(GDT_USER_CODE | 3)), "r"(t->user_rip), "c"(t->user_arg)
         : "memory"
     );
     __builtin_unreachable();
@@ -87,12 +89,30 @@ void process_abort(struct process *p) {
     p->state = PROCESS_EXITED;
 }
 
+struct thread *process_add_thread(struct process *p, uint64_t rip, uint64_t rsp, uint64_t arg, uint64_t gs_base) {
+    struct thread *t = thread_create_suspended(p->name, enter_user_mode, NULL, p);
+    if (t == NULL) {
+        return NULL;
+    }
+    t->user_rip = rip;
+    t->user_rsp = rsp;
+    t->user_arg = arg;
+    t->gs_base = gs_base;
+    uint64_t flags;
+    __asm__ volatile ("pushfq; popq %0; cli" : "=r"(flags) : : "memory");
+    p->live_threads++;
+    p->thread_refs++;
+    if (flags & 0x200) __asm__ volatile ("sti");
+    return t;
+}
+
 bool process_start(struct process *p) {
-    p->thread = thread_create(p->name, enter_user_mode, p, p);
+    p->thread = process_add_thread(p, p->entry, p->user_rsp, p->entry_arg, p->gs_base);
     if (p->thread == NULL) {
         process_abort(p);
         return false;
     }
+    thread_wake(p->thread);
     return true;
 }
 
@@ -118,24 +138,80 @@ struct process *process_spawn(const char *name, const void *elf, size_t size) {
     return process_start(p) ? p : NULL;
 }
 
+void process_kill_others(void) {
+    struct thread *self = thread_current();
+    uint64_t flags;
+    __asm__ volatile ("pushfq; popq %0; cli" : "=r"(flags) : : "memory");
+    for (struct thread *t = sched_threads(); t != NULL; t = t->next) {
+        if (t->process == self->process && t != self && t->state != THREAD_DEAD) {
+            /* No se le corta en seco (podría tener tomado un recurso del
+             * kernel): termina él mismo al volver hacia el programa. */
+            t->kill_pending = true;
+            thread_wake(t);
+        }
+    }
+    if (flags & 0x200) __asm__ volatile ("sti");
+}
+
+void process_user_return(void) {
+    struct thread *t = thread_current();
+    if (t->process == NULL) {
+        return;
+    }
+    for (;;) {
+        if (t->kill_pending) {
+            process_thread_exit(t->process->terminating ? t->process->exit_code : t->kill_code);
+        }
+        if (t->suspend_count == 0) {
+            return;
+        }
+        thread_suspend_self(); /* Hasta NtResumeThread o hasta que lo terminen. */
+    }
+}
+
+void process_thread_exit(int code) {
+    struct thread *t = thread_current();
+    struct process *p = t->process;
+    if (p == NULL) {
+        kpanic("process_thread_exit fuera de un proceso");
+    }
+    cpu_disable_interrupts();
+    p->live_threads--;
+    bool last = p->live_threads <= 0;
+    if (!p->terminating) {
+        p->exit_code = code; /* Sin TerminateProcess, el proceso sale con el código del último hilo. */
+    }
+    cpu_enable_interrupts();
+    if (p->windows) {
+        nt_thread_exit(t, last ? (uint32_t)p->exit_code : (uint32_t)code, last);
+    }
+    if (last) {
+        if (p->windows) {
+            nt_process_cleanup(p); /* Handles y memoria virtual. */
+        }
+        /* Cerrar lo que el programa dejó abierto (también si falló). */
+        for (int i = 0; i < PROCESS_MAX_FILES; i++) {
+            if (p->files[i] != NULL) {
+                vfs_close(p->files[i]);
+                p->files[i] = NULL;
+            }
+        }
+        p->state = PROCESS_EXITED;
+    }
+    thread_exit();
+}
+
 void process_exit(int code) {
     struct process *p = process_current();
     if (p == NULL) {
         kpanic("process_exit fuera de un proceso");
     }
-    if (p->windows) {
-        nt_process_cleanup(p); /* Handles y memoria virtual. */
+    if (!p->terminating) {
+        p->terminating = true;
+        p->exit_code = code;
     }
-    /* Cerrar lo que el programa dejó abierto (también si falló). */
-    for (int i = 0; i < PROCESS_MAX_FILES; i++) {
-        if (p->files[i] != NULL) {
-            vfs_close(p->files[i]);
-            p->files[i] = NULL;
-        }
-    }
-    p->exit_code = code;
-    p->state = PROCESS_EXITED;
-    thread_exit();
+    process_kill_others();
+    process_thread_exit(code);
 }
 
 int process_wait(struct process *p) {
@@ -159,7 +235,10 @@ struct process *process_list(void) {
 
 void process_release(struct process *p) {
     /* El registro del proceso se conserva (para ps y process_wait);
-     * la memoria del programa se devuelve. */
+     * la memoria del programa se devuelve cuando se liberó su último hilo. */
+    if (--p->thread_refs > 0) {
+        return;
+    }
     if (p->space != 0) {
         vmm_destroy_space(p->space);
         p->space = 0;
