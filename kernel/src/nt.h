@@ -62,6 +62,9 @@ typedef uint32_t ntstatus;
 #define STATUS_DIRECTORY_NOT_EMPTY      0xc0000101u
 #define STATUS_NOT_A_DIRECTORY          0xc0000103u
 #define STATUS_PROCESS_IS_TERMINATING   0xc000010au
+#define STATUS_THREAD_IS_TERMINATING    0xc000004bu
+#define STATUS_SUSPEND_COUNT_EXCEEDED   0xc000004au
+#define STATUS_INSUFFICIENT_RESOURCES   0xc000009au
 #define STATUS_INVALID_IMAGE_NOT_MZ     0xc000012fu
 #define STATUS_NOT_FOUND                0xc0000225u
 #define STATUS_NO_TOKEN                 0xc000007cu
@@ -100,6 +103,7 @@ typedef uint32_t ntstatus;
 #define NT_USER_MIN         0x10000ULL
 #define NT_USER_MAX         0x7fffffff0000ULL  /* Primera dirección que no es del programa. */
 #define NT_ALLOC_GRANULARITY 0x10000ULL
+#define NT_MAX_THREADS       256       /* Hilos por programa. */
 
 /* --- Objetos y handles --- */
 
@@ -201,6 +205,15 @@ void nt_set_iosb(uint64_t iosb, ntstatus status, uint64_t info);
 
 /* Libera handles y memoria virtual de un proceso de Windows. */
 void nt_process_cleanup(struct process *p);
+/* Un hilo termina: avisa a quien lo espera y, si no es el último, libera su
+ * pila y su TEB. */
+void nt_thread_exit(struct thread *t, uint32_t status, bool last);
+/* Candado de las llamadas de Windows de un proceso. Para esperar, usar
+ * nt_sleep_ms y nt_yield, que lo sueltan mientras tanto. */
+void nt_lock(struct process *p);
+void nt_unlock(struct process *p);
+void nt_sleep_ms(uint64_t ms);
+void nt_yield(void);
 
 /* Arranca un programa .exe. Devuelve NULL si no se pudo. */
 struct process *nt_spawn(const char *name, const char *path, const void *data, size_t size);

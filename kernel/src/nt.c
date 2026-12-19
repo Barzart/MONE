@@ -457,6 +457,39 @@ static ntstatus unix_call(uint64_t code, uint64_t args) {
     }
 }
 
+void nt_lock(struct process *p) {
+    struct thread *self = thread_current();
+    for (;;) {
+        uint64_t flags;
+        __asm__ volatile ("pushfq; popq %0; cli" : "=r"(flags) : : "memory");
+        bool got = p->nt_owner == NULL;
+        if (got) p->nt_owner = self;
+        if (flags & 0x200) __asm__ volatile ("sti");
+        if (got) return;
+        thread_yield();
+    }
+}
+
+void nt_unlock(struct process *p) {
+    if (p->nt_owner == thread_current()) p->nt_owner = NULL;
+}
+
+void nt_sleep_ms(uint64_t ms) {
+    struct process *p = process_current();
+    bool held = p->nt_owner == thread_current();
+    if (held) nt_unlock(p);
+    thread_sleep_ms(ms);
+    if (held) nt_lock(p);
+}
+
+void nt_yield(void) {
+    struct process *p = process_current();
+    bool held = p->nt_owner == thread_current();
+    if (held) nt_unlock(p);
+    thread_yield();
+    if (held) nt_lock(p);
+}
+
 void nt_syscall(struct interrupt_frame *f) {
     if (!table_ready) init_table();
     uint64_t num = f->rax;
@@ -490,7 +523,13 @@ void nt_syscall(struct interrupt_frame *f) {
         f->rax = STATUS_NOT_IMPLEMENTED;
         return;
     }
+    /* Una llamada a la vez por proceso: así un hilo no puede cerrar un handle
+     * mientras otro hilo del mismo programa usa su objeto. Se suelta al
+     * dormir (nt_sleep_ms) y al terminar el hilo. */
+    struct process *p = process_current();
+    nt_lock(p);
     ntstatus st = handlers[num](f, a);
+    nt_unlock(p);
     if (nt_trace) {
         kprintf("[nt] %s(%lx, %lx, %lx, %lx) = %x\n", table[num].name, a[0], a[1], a[2], a[3], st);
     }

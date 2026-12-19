@@ -119,6 +119,9 @@ void interrupt_dispatch(struct interrupt_frame *frame) {
             lapic_eoi();
         }
         handlers[v](frame);
+        if ((frame->cs & 3) == 3) {
+            process_user_return(); /* ¿Pidieron terminar o detener este hilo? */
+        }
         return;
     }
 
@@ -129,6 +132,7 @@ void interrupt_dispatch(struct interrupt_frame *frame) {
     if (v < 32 && (frame->cs & 3) == 3 && process_current()->windows) {
         /* Programa de Windows: la excepción se le entrega para que la atienda. */
         if (nt_exception(frame, v, v == 14 ? read_cr2() : 0)) {
+            process_user_return();
             return;
         }
         process_exit(-(int)v - 1);

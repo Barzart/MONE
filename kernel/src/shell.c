@@ -452,12 +452,14 @@ static const char *thread_state_name(enum thread_state s) {
     case THREAD_RUNNING:  return "ejecutando";
     case THREAD_SLEEPING: return "durmiendo";
     case THREAD_DEAD:     return "terminado";
+    case THREAD_SUSPENDED: return "suspendido";
     default:              return "?";
     }
 }
 
 static void cmd_ps(void) {
     kprintf("  HILO  ESTADO      PROCESO  NOMBRE\n");
+    uint64_t flags = sched_lock();
     for (struct thread *t = sched_threads(); t != NULL; t = t->next) {
         if (t->process != NULL) {
             kprintf("  %4d  %-10s  %7d  %s\n", t->id, thread_state_name(t->state),
@@ -466,6 +468,7 @@ static void cmd_ps(void) {
             kprintf("  %4d  %-10s  %7s  %s\n", t->id, thread_state_name(t->state), "kernel", t->name);
         }
     }
+    sched_unlock(flags);
     int finished = 0;
     for (struct process *p = process_list(); p != NULL; p = p->next) {
         if (p->state == PROCESS_EXITED) {

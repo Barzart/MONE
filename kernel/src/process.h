@@ -43,6 +43,12 @@ struct process {
     struct ntobj *self;         /* El objeto "proceso" que ven los handles. */
     uint8_t image_info[0x40];   /* SECTION_IMAGE_INFORMATION del .exe. */
     uint32_t nt_exit_status;
+    uint64_t nt_thread_entry;   /* LdrInitializeThunk: donde empiezan los hilos nuevos. */
+    uint64_t nt_user_start;     /* RtlUserThreadStart. */
+    int live_threads;           /* Hilos que todavía no terminaron. */
+    int thread_refs;            /* Hilos cuya memoria del kernel aún no se liberó. */
+    bool terminating;           /* Alguien pidió terminar el proceso entero. */
+    struct thread *volatile nt_owner; /* Hilo que atiende ahora una llamada de Windows (ver nt.c). */
     struct process *next;
 };
 
@@ -50,6 +56,15 @@ struct process {
 struct process *process_create(const char *name);
 /* Crea el hilo que entra en modo usuario en p->entry con rsp = p->user_rsp. */
 bool process_start(struct process *p);
+/* Crea otro hilo del proceso, suspendido: entrará en modo usuario en rip con
+ * esa pila, rcx = arg y gs = gs_base cuando alguien lo despierte. */
+struct thread *process_add_thread(struct process *p, uint64_t rip, uint64_t rsp, uint64_t arg, uint64_t gs_base);
+/* Antes de volver a modo usuario: termina o detiene el hilo si se pidió. */
+void process_user_return(void);
+/* Termina solo el hilo actual; si era el último, termina el proceso. */
+__attribute__((noreturn)) void process_thread_exit(int code);
+/* Pide a los demás hilos del proceso actual que terminen. */
+void process_kill_others(void);
 /* Descarta un proceso que no llegó a arrancar. */
 void process_abort(struct process *p);
 

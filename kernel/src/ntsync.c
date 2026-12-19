@@ -125,8 +125,8 @@ static ntstatus wait_objects(struct ntobj **objs, uint32_t count, bool all, uint
             return STATUS_USER_APC;
         }
         if (timer_ticks() >= deadline) return STATUS_TIMEOUT;
-        if (process_current()->state == PROCESS_EXITED) return STATUS_PROCESS_IS_TERMINATING;
-        thread_sleep_ms(1000 / TIMER_HZ);
+        if (t->kill_pending) return STATUS_THREAD_IS_TERMINATING;
+        nt_sleep_ms(1000 / TIMER_HZ);
     }
 }
 
@@ -170,11 +170,16 @@ ntstatus nt_NtSignalAndWaitForSingleObject(struct interrupt_frame *f, const uint
     struct ntobj *s = nt_handle_get(p, a[0], 0);
     if (s == NULL) return STATUS_INVALID_HANDLE;
     if (s->type == NT_EVENT) ((struct nt_event *)s)->signaled = true;
-    else if (s->type == NT_SEMAPHORE) ((struct nt_semaphore *)s)->count++;
-    else if (s->type == NT_MUTANT) {
+    else if (s->type == NT_SEMAPHORE) {
+        struct nt_semaphore *sem = (struct nt_semaphore *)s;
+        if (sem->count >= sem->max) return STATUS_SEMAPHORE_LIMIT_EXCEEDED;
+        sem->count++;
+    } else if (s->type == NT_MUTANT) {
         struct nt_mutant *m = (struct nt_mutant *)s;
-        if (m->owner == thread_current() && --m->count == 0) m->owner = NULL;
+        if (m->owner != thread_current()) return STATUS_MUTANT_NOT_OWNED;
+        if (--m->count == 0) m->owner = NULL;
     } else return STATUS_OBJECT_TYPE_MISMATCH;
+    nt_wake_waiters(p);
     uint64_t b[3] = { a[1], a[2], a[3] };
     return nt_NtWaitForSingleObject(f, b);
 }
@@ -185,7 +190,7 @@ ntstatus nt_NtDelayExecution(struct interrupt_frame *f, const uint64_t *a) {
     uint64_t deadline;
     if (!read_deadline(a[1], &deadline)) return STATUS_ACCESS_VIOLATION;
     if (deadline == timer_ticks()) {
-        thread_yield();
+        nt_yield();
         return STATUS_SUCCESS;
     }
     struct thread *t = thread_current();
@@ -194,7 +199,8 @@ ntstatus nt_NtDelayExecution(struct interrupt_frame *f, const uint64_t *a) {
             t->nt_alerted = false;
             return STATUS_USER_APC;
         }
-        thread_sleep_ms(1000 / TIMER_HZ);
+        if (t->kill_pending) return STATUS_THREAD_IS_TERMINATING;
+        nt_sleep_ms(1000 / TIMER_HZ);
     }
     return STATUS_SUCCESS;
 }
@@ -202,7 +208,7 @@ ntstatus nt_NtDelayExecution(struct interrupt_frame *f, const uint64_t *a) {
 ntstatus nt_NtYieldExecution(struct interrupt_frame *f, const uint64_t *a) {
     (void)f;
     (void)a;
-    thread_yield();
+    nt_yield();
     return STATUS_SUCCESS;
 }
 
@@ -233,9 +239,22 @@ ntstatus nt_NtOpenEvent(struct interrupt_frame *f, const uint64_t *a) {
     return STATUS_OBJECT_NAME_NOT_FOUND; /* Todavía no hay objetos con nombre. */
 }
 
+/* Algo pasó a tener señal: los hilos del proceso que duermen esperando lo
+ * comprueban ya, en vez de en su siguiente vuelta. */
+void nt_wake_waiters(struct process *p) {
+    uint64_t flags = sched_lock();
+    for (struct thread *t = sched_threads(); t != NULL; t = t->next) {
+        if (t->process == p && t->state == THREAD_SLEEPING) thread_wake(t);
+    }
+    sched_unlock(flags);
+}
+
 void nt_event_set(struct process *p, uint64_t handle) {
     struct nt_event *e = (struct nt_event *)nt_handle_get(p, handle, NT_EVENT);
-    if (e != NULL) e->signaled = true;
+    if (e != NULL) {
+        e->signaled = true;
+        nt_wake_waiters(p);
+    }
 }
 
 static ntstatus event_change(const uint64_t *a, int op) {
@@ -247,6 +266,7 @@ static ntstatus event_change(const uint64_t *a, int op) {
         /* Pulso: despierta a quien ya espera; aquí basta con dejarlo sin señal. */
         e->signaled = false;
     }
+    if (op == 1) nt_wake_waiters(process_current());
     if (op != 3 && a[1] != 0) put_user32(a[1], prev);
     return STATUS_SUCCESS;
 }
@@ -304,7 +324,10 @@ ntstatus nt_NtReleaseMutant(struct interrupt_frame *f, const uint64_t *a) {
     if (m == NULL) return STATUS_INVALID_HANDLE;
     if (m->owner != thread_current()) return STATUS_MUTANT_NOT_OWNED;
     uint32_t prev = m->count;
-    if (--m->count == 0) m->owner = NULL;
+    if (--m->count == 0) {
+        m->owner = NULL;
+        nt_wake_waiters(process_current());
+    }
     if (a[1] != 0) put_user32(a[1], prev);
     return STATUS_SUCCESS;
 }
@@ -341,6 +364,7 @@ ntstatus nt_NtReleaseSemaphore(struct interrupt_frame *f, const uint64_t *a) {
     if (n <= 0 || n > s->max - s->count) return STATUS_SEMAPHORE_LIMIT_EXCEEDED;
     int32_t prev = s->count;
     s->count += n;
+    nt_wake_waiters(process_current());
     if (a[2] != 0) put_user32(a[2], (uint32_t)prev);
     return STATUS_SUCCESS;
 }
@@ -359,20 +383,26 @@ ntstatus nt_NtWaitForAlertByThreadId(struct interrupt_frame *f, const uint64_t *
             return STATUS_ALERTED;
         }
         if (timer_ticks() >= deadline) return STATUS_TIMEOUT;
-        thread_sleep_ms(1000 / TIMER_HZ);
+        if (t->kill_pending) return STATUS_THREAD_IS_TERMINATING;
+        nt_sleep_ms(1000 / TIMER_HZ);
     }
 }
 
 /* NtAlertThreadByThreadId(tid) */
 ntstatus nt_NtAlertThreadByThreadId(struct interrupt_frame *f, const uint64_t *a) {
     (void)f;
+    ntstatus st = STATUS_INVALID_CID;
+    uint64_t flags = sched_lock();
     for (struct thread *t = sched_threads(); t != NULL; t = t->next) {
-        if ((uint64_t)t->id == a[0] && t->process == process_current()) {
+        if ((uint64_t)t->id == a[0] && t->process == process_current() && t->state != THREAD_DEAD) {
             t->nt_alerted = true;
-            return STATUS_SUCCESS;
+            thread_wake(t); /* Si dormía esperando el aviso, sigue ya. */
+            st = STATUS_SUCCESS;
+            break;
         }
     }
-    return STATUS_INVALID_CID;
+    sched_unlock(flags);
+    return st;
 }
 
 /* NtCreateKeyedEvent: los candados de ntdll de Wine ya no los usan; se da un

@@ -42,7 +42,7 @@ El plan completo (arquitectura, etapas, herramientas, licencia y comparación co
   - Si un programa usa una función que MONE todavía no tiene, lo dice con su nombre en lugar de fallar.
 
 - **Etapa 6, parte 1: programas de Windows con las DLL de Wine.**
-  - MONE usa las DLL de Windows del proyecto Wine 11.0 (`ntdll`, `kernelbase`, `kernel32`, `msvcrt`, `ucrtbase`) sin cambiarlas. En Linux, el `ntdll` de Wine habla con una parte de Wine para Linux; en MONE, esa parte la hace el propio kernel, que atiende las llamadas al sistema de Windows (más de 100 por ahora).
+  - MONE usa las DLL de Windows del proyecto Wine 11.0 (`ntdll`, `kernelbase`, `kernel32`, `msvcrt`, `ucrtbase` y, desde la parte 2, `advapi32` y `sechost`) sin cambiarlas. En Linux, el `ntdll` de Wine habla con una parte de Wine para Linux; en MONE, esa parte la hace el propio kernel, que atiende las llamadas al sistema de Windows (más de 100 por ahora).
   - El kernel crea los procesos de Windows como lo hace Wine: proceso, hilo, pila, parámetros, entorno, memoria compartida con la hora (`KUSER_SHARED_DATA`) y el mapa de DLL de la API (`apisetschema`).
   - Memoria virtual de Windows (reservar, confirmar, proteger, consultar), secciones y archivos mapeados, archivos y carpetas del disco con rutas `C:\`, consola de Windows, eventos, mutex, semáforos y esperas.
   - Los errores de los programas (por ejemplo, un acceso a memoria inválido) llegan al programa como excepciones de Windows, para que los atrape con `try`/`except`.
@@ -51,7 +51,13 @@ El plan completo (arquitectura, etapas, herramientas, licencia y comparación co
   - Mensajes claros cuando falta algo, por ejemplo: `MONE: el programa uso FuncionQueNoExiste de kernel32.dll, que MONE todavia no tiene.`
   - Comando nuevo: `rastreo` muestra cada llamada al sistema de Windows y su resultado (para diagnosticar programas que no funcionan).
 
-Siguiente según el plan: más programas de consola reales (hilos, registro, procesos hijos) y luego ventanas.
+- **Etapa 6, parte 2: hilos y registro.**
+  - Los programas de Windows pueden tener varios hilos: `CreateThread`, hilos suspendidos (`ResumeThread`), terminar un hilo o el programa entero con sus hilos, secciones críticas, eventos y esperas que despiertan al momento.
+  - Registro de Windows en memoria (`RegCreateKey`, `RegSetValue`, `RegQueryValue`, enumerar y borrar), compartido por todos los programas mientras la PC está encendida. Se agregaron `advapi32` y `sechost` de Wine.
+  - Programas de prueba: `hilos.exe` (4 hilos que suman a la vez, TLS, hilo suspendido) y `registro.exe`.
+  - El comando `ps` muestra los hilos suspendidos.
+
+Siguiente según el plan: procesos hijos (`CreateProcess`), más programas de consola reales y luego ventanas.
 
 ## Compilar y probar
 

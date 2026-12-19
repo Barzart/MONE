@@ -16,7 +16,7 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 src="${WINE_SRC:-$here/build/wine-src/src}"
 obj="${WINE_OBJ:-$here/build/wine-src/obj}"
 
-dlls="ntdll kernelbase kernel32 msvcrt ucrtbase apisetschema"
+dlls="ntdll kernelbase kernel32 msvcrt ucrtbase apisetschema advapi32 sechost"
 nls="locale l_intl sortdefault c_437 c_850 c_1252 c_20127 normnfc normnfd normnfkc normnfkd normidna"
 
 # Commit exacto de cada versión: si alguien moviera la etiqueta en el

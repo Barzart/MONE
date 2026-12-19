@@ -11,6 +11,7 @@ enum thread_state {
     THREAD_RUNNING,
     THREAD_SLEEPING,
     THREAD_DEAD,
+    THREAD_SUSPENDED,  /* No corre hasta que alguien lo despierte (thread_wake). */
 };
 
 struct process;
@@ -30,6 +31,11 @@ struct thread {
     struct ntobj *ntobj;     /* Programas de Windows: el objeto "hilo" (ver nt.h). */
     volatile bool nt_alerted; /* NtAlertThreadByThreadId pendiente. */
     int nt_in_exception;      /* Excepciones entregadas sin NtContinue (evita bucles). */
+    /* Hilos de programas: dónde entra en modo usuario la primera vez. */
+    uint64_t user_rip, user_rsp, user_arg;
+    volatile bool kill_pending;      /* Debe terminar antes de volver al programa. */
+    int kill_code;                   /* Con qué código (si no termina el proceso entero). */
+    volatile uint32_t suspend_count; /* > 0: se detiene antes de volver al programa. */
     void *fpu_alloc;
     struct thread *next;     /* Lista de todos los hilos. */
 };
@@ -46,6 +52,12 @@ typedef void (*thread_entry)(void *arg);
 void sched_init(void);
 
 struct thread *thread_create(const char *name, thread_entry entry, void *arg, struct process *process);
+/* Igual, pero el hilo queda en THREAD_SUSPENDED hasta thread_wake. */
+struct thread *thread_create_suspended(const char *name, thread_entry entry, void *arg, struct process *process);
+/* Pasa a listo un hilo dormido o suspendido (no hace nada con los demás). */
+void thread_wake(struct thread *t);
+/* El hilo actual queda suspendido hasta que otro lo despierte. */
+void thread_suspend_self(void);
 struct thread *thread_current(void);
 
 /* Cede el procesador a otro hilo listo. */
@@ -56,8 +68,11 @@ __attribute__((noreturn)) void thread_exit(void);
 /* Lo llama el temporizador en cada pulso: despierta hilos y reparte turnos. */
 void sched_tick(uint64_t now);
 
-/* Recorre los hilos (para el comando ps). */
+/* Recorre los hilos. Entre sched_lock y sched_unlock la lista no cambia
+ * (ningún hilo terminado se libera mientras se recorre). */
 struct thread *sched_threads(void);
+uint64_t sched_lock(void);
+void sched_unlock(uint64_t flags);
 
 /* Cambios de contexto realizados desde el arranque. */
 uint64_t sched_switches(void);

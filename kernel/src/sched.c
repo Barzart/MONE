@@ -166,7 +166,8 @@ void sched_init(void) {
     idle_thread = thread_create("ocioso", idle_loop, NULL, NULL);
 }
 
-struct thread *thread_create(const char *name, thread_entry entry, void *arg, struct process *process) {
+static struct thread *create(const char *name, thread_entry entry, void *arg, struct process *process,
+                             enum thread_state initial) {
     struct thread *t = kzalloc(sizeof(*t));
     void *stack = kmalloc(KERNEL_STACK_SIZE);
     if (t == NULL || stack == NULL) {
@@ -200,7 +201,7 @@ struct thread *thread_create(const char *name, thread_entry entry, void *arg, st
 
     uint64_t flags = irq_save();
     t->id = next_id++;
-    t->state = THREAD_READY;
+    t->state = initial;
     struct thread **link = &all_threads;
     while (*link != NULL) {
         link = &(*link)->next;
@@ -208,6 +209,29 @@ struct thread *thread_create(const char *name, thread_entry entry, void *arg, st
     *link = t;
     irq_restore(flags);
     return t;
+}
+
+struct thread *thread_create(const char *name, thread_entry entry, void *arg, struct process *process) {
+    return create(name, entry, arg, process, THREAD_READY);
+}
+
+struct thread *thread_create_suspended(const char *name, thread_entry entry, void *arg, struct process *process) {
+    return create(name, entry, arg, process, THREAD_SUSPENDED);
+}
+
+void thread_wake(struct thread *t) {
+    uint64_t flags = irq_save();
+    if (t->state == THREAD_SLEEPING || t->state == THREAD_SUSPENDED) {
+        t->state = THREAD_READY;
+    }
+    irq_restore(flags);
+}
+
+void thread_suspend_self(void) {
+    uint64_t flags = irq_save();
+    current->state = THREAD_SUSPENDED;
+    schedule();
+    irq_restore(flags);
 }
 
 struct thread *thread_current(void) {
@@ -245,6 +269,14 @@ void sched_tick(uint64_t now) {
     }
     /* Turno de 10 ms: en cada pulso se pasa al siguiente hilo listo. */
     schedule();
+}
+
+uint64_t sched_lock(void) {
+    return irq_save();
+}
+
+void sched_unlock(uint64_t flags) {
+    irq_restore(flags);
 }
 
 struct thread *sched_threads(void) {
