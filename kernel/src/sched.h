@@ -24,6 +24,8 @@ struct thread {
     char name[32];
     uint64_t wake_tick;
     struct process *process; /* NULL si es un hilo del kernel. */
+    uint8_t *fpu;            /* Registros x87/SSE guardados (512 bytes, alineados a 16). */
+    void *fpu_alloc;
     struct thread *next;     /* Lista de todos los hilos. */
 };
 

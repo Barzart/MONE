@@ -1,0 +1,17 @@
+LIBRARY kernel32.dll
+EXPORTS
+    GetLastError
+    SetLastError
+    GetStdHandle
+    WriteFile
+    WriteConsoleA
+    WriteConsoleW
+    ExitProcess
+    Sleep
+    GetTickCount
+    GetTickCount64
+    GetCurrentProcessId
+    GetCurrentProcess
+    lstrlenA
+    ; Reenviada: la implementa ntdll (como en Windows).
+    RtlZeroMemory=ntdll.RtlZeroMemory
