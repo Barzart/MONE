@@ -1,0 +1,23 @@
+LIBRARY user32.dll
+EXPORTS
+    CharLowerBuffW
+    CharLowerW
+    CharNextA
+    CharNextExA
+    CharNextW
+    CharPrevA
+    CharPrevExA
+    CharPrevW
+    CharUpperBuffW
+    CharUpperW
+    IsCharAlphaNumericW
+    IsCharAlphaW
+    IsCharLowerW
+    IsCharUpperW
+    LoadStringA
+    LoadStringW
+    MessageBoxW
+    wsprintfA
+    wsprintfW
+    wvsprintfA
+    wvsprintfW

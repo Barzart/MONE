@@ -501,6 +501,16 @@ int64_t vfs_seek(struct vfs_file *f, int64_t offset, int whence) {
     return pos;
 }
 
+int vfs_truncate(struct vfs_file *f, uint64_t size) {
+    if (!(f->flags & VFS_WRITE)) return FAT_ERR_INVALID;
+    if (mounts[f->node.mount].type != FS_FAT) return FAT_ERR_READ_ONLY;
+    if (size > 0xffffffffull) return FAT_ERR_TOO_BIG;
+    lock();
+    int err = fat_truncate(mounts[f->node.mount].vol.fat, &f->node.u.fat, (uint32_t)size);
+    unlock();
+    return err;
+}
+
 uint64_t vfs_size(struct vfs_file *f) {
     return node_size(&f->node);
 }

@@ -1,0 +1,124 @@
+# MONE
+
+*[Español](README.md) · English*
+
+MONE is a free, community operating system written from scratch. Its goal is to run Windows programs on both old and new PCs. MONE looks familiar to Windows users, but it is its own system and is not related to Microsoft Windows.
+
+MONE has two main languages, Spanish and English, at the same level: when you install it or sign in for the first time, it asks which one to use. The project documentation is written in both languages.
+
+The full plan (architecture, stages, tools, license and comparison with ReactOS and Wine) is in [docs/plan.md](docs/plan.md) (in Spanish for now).
+
+## Status
+
+- **Milestone 1:** the kernel boots with the Limine bootloader on both BIOS and UEFI.
+- **Stage 3 (basic kernel):**
+  - Processor tables (GDT, TSS, IDT) and exceptions with error reports.
+  - Physical memory, its own page tables and a kernel heap (`kmalloc`).
+  - ACPI, local and I/O APIC, a 100 Hz timer and a PS/2 keyboard with the Latin American layout.
+  - Threads and a preemptive round-robin scheduler with 10 ms slices.
+  - User-mode processes, each with its own address space, loaded from ELF executables.
+  - System calls (`exit`, `write`, `sleep`, `getpid`, `yield`, `uptime`).
+  - If a program crashes, MONE stops it and keeps running.
+  - Command console: `ayuda` (help), `programas`, `ejecutar` (run), `esperar` (run and wait), `ps`, `memoria`, `tiempo`, `eco`, `limpiar`.
+
+- **Stage 4 (disks and files), part 1:**
+  - PCI bus device discovery.
+  - SATA (AHCI) disk driver that reads and writes sectors.
+  - MBR and GPT partitions.
+  - FAT12/16/32 reading with long names and accents.
+  - Programs loaded from disk (`/programas/*.elf`).
+  - New commands: `discos`, `pci`, `dir [path]`, `leer <file>`.
+
+- **Stage 4 (disks and files), part 2 (stage complete):**
+  - FAT12/16/32 writing: create, write, delete, move and rename files and folders, with long names.
+  - NVMe disk driver.
+  - NTFS (the Windows file system) reading, including heavily fragmented files and large folders. Other disks appear under `/discos/<name>`.
+  - System calls so programs can open, read, write and delete files.
+  - PC clock (file dates and times).
+  - New commands: `escribir`, `agregar`, `copiar`, `mover`, `borrar`, `carpeta`, `espacio`, `suma`, `fecha`.
+
+- **Milestone 2: first Windows .exe.**
+  - Windows program loader (64-bit PE, `.exe` and `.dll`): sections, relocations, imports by name and ordinal, and forwarded functions.
+  - MONE's own minimal `ntdll.dll` and `kernel32.dll` in `/sistema/` on disk. They were replaced by Wine's in stage 6.
+  - Thread (TEB) and process (PEB) blocks in `gs`, as Windows programs expect.
+  - SSE registers saved on every program switch.
+  - `hola.exe`, built with MinGW just like a Windows program, writes to the MONE console: `esperar hola.exe`.
+  - If a program uses a function MONE does not have yet, MONE names it instead of crashing.
+
+- **Stage 6, part 1: Windows programs with Wine's DLLs.**
+  - MONE uses the Windows DLLs of the Wine 11.0 project (`ntdll`, `kernelbase`, `kernel32`, `msvcrt`, `ucrtbase`, and from part 2 on `advapi32` and `sechost`) without changes. On Linux, Wine's `ntdll` talks to a Linux-side part of Wine; on MONE the kernel itself plays that role and serves the Windows system calls (more than 100 so far).
+  - The kernel creates Windows processes the way Wine does: process, thread, stack, parameters, environment, shared memory with the time (`KUSER_SHARED_DATA`) and the API set map (`apisetschema`).
+  - Windows virtual memory (reserve, commit, protect, query), sections and mapped files, disk files and folders with `C:\` paths, the Windows console, events, mutexes, semaphores and waits.
+  - Program faults (for example, an invalid memory access) reach the program as Windows exceptions, so it can catch them with `try`/`except`.
+  - Mexican Spanish (es-MX) locale with Wine's language tables.
+  - `holamundo.exe`, a normal C program built with MinGW: uses `printf`, arguments, dynamic memory, creates, reads and deletes a file, and asks for the time: `esperar holamundo.exe`.
+  - Clear messages when something is missing.
+  - New command: `rastreo` shows every Windows system call and its result (to diagnose programs that do not work).
+
+- **Stage 6, part 2: threads and registry.**
+  - Windows programs can have several threads: `CreateThread`, suspended threads (`ResumeThread`), ending a thread or the whole program with its threads, critical sections, events and waits that wake up immediately.
+  - In-memory Windows registry (`RegCreateKey`, `RegSetValue`, `RegQueryValue`, enumerate and delete), shared by all programs while the PC is on. Wine's `advapi32` and `sechost` were added.
+  - Test programs: `hilos.exe` (4 threads adding at once, TLS, a suspended thread) and `registro.exe`.
+  - The `ps` command shows suspended threads.
+
+- **Stage 6, part 3: a program starts other programs.**
+  - `CreateProcess` works: the child gets its command line, its folder, the parent's environment variables and, if asked, its input and output (for example, a file).
+  - The parent waits for the child and reads its exit code, can create it suspended and start it later, and can end it (`TerminateProcess`).
+  - Test programs: `padre.exe` and `hijo.exe`.
+  - As a safeguard, at most 64 programs can be open at once.
+
+- **Stage 6, part 4: real console programs.**
+  - Wine's `cmd.exe` console runs on MONE, alone or with arguments: `esperar cmd.exe` opens the Windows command prompt (`dir`, `cd`, `echo`, `set`, `type`, `ver`, redirection to files, `&&`) and `esperar cmd.exe /c dir C:\programas` runs a single command.
+  - 64-bit 7-Zip 26.00 (`7za.exe`, the official unmodified program) compresses, tests and extracts `.7z` archives, also when started from `cmd`, which finds it through `PATH`.
+  - MONE's own minimal `user32.dll`, `shell32.dll` and `oleaut32.dll` (in `user/sistema/`), with only what these console programs use. They will be replaced by Wine's full versions once MONE has windows. Wine's `cryptbase.dll` was also added.
+  - Kernel random number generator (ChaCha20), seeded by the processor (RDRAND/RDSEED) and by interrupt timing. Programs that ask for secure random numbers use it, and so does the secret Windows uses to protect pointers (`ProcessCookie`).
+  - The `ejecutar` and `esperar` commands pass arguments to Windows programs and also look for `.exe` files in `/sistema/`.
+  - Fixes: 32-bit console lengths arrived with garbage (extra memory was printed on screen), Windows wildcards in file names (`7za.*`), changing a file's size, and line reading with completion.
+
+Next in the plan: MONE 0.1 on USB, then windows (graphics and mouse).
+
+## Build and test
+
+You need Linux (or WSL2 on Windows) with these tools:
+
+```sh
+sudo apt install clang lld make git xorriso qemu-system-x86 ovmf python3 mtools dosfstools ntfs-3g gcc-mingw-w64-x86-64 gcc flex bison p7zip-full
+```
+
+Then:
+
+```sh
+make deps      # downloads Limine, limine-protocol and flanterm
+make wine      # downloads Wine 11.0 and builds its Windows DLLs and cmd.exe (takes a few minutes, first time only)
+make 7zip      # downloads 7-Zip 26.00 from GitHub and checks its SHA-256 hash
+make           # builds the kernel and creates build/mone.iso
+make disks     # creates FAT32 (MBR and GPT) and NTFS test disks in build/ (NTFS uses sudo and ntfs-3g)
+make run-bios  # boots in QEMU with BIOS
+make run-uefi  # boots in QEMU with UEFI
+make test      # boots with BIOS, UEFI and 4 CPUs/4 GiB; tests processes, keyboard, console, SATA and NVMe disks, FAT and NTFS, .exe programs, cmd and 7-Zip
+```
+
+The `build/mone.iso` image can also be written to a USB stick to try on a real PC; it opens the MONE command console. The keyboard uses the Latin American layout (ñ, accents and AltGr). The console commands are in Spanish for now; English commands will come with the language selection.
+
+## Layout
+
+| Folder | Contents |
+| --- | --- |
+| `kernel/src/` | Kernel source code in C |
+| `user/` | Example user-mode programs and their minimal library |
+| `kernel/linker.ld` | How the kernel is placed in memory |
+| `limine.conf` | Bootloader configuration |
+| `user/win/` | Windows test programs (`.exe`), built with MinGW |
+| `user/sistema/` | MONE's own minimal DLLs (`user32`, `shell32`, `oleaut32`) |
+| `scripts/` | Dependency downloads, Wine and 7-Zip builds, and the boot test |
+| `docs/` | Plan and documentation |
+
+## Contribution rules
+
+- Code is not accepted from anyone who has seen leaked Microsoft source code, nor anything copied from Windows.
+- MONE's name and look do not imitate Windows trademarks or logos.
+- Issues and pull requests are welcome in Spanish or English.
+
+## License
+
+MONE is free software under the **GPL-2.0-or-later** license (see [LICENSE](LICENSE)). User libraries added later will use **LGPL-2.1-or-later**, so any program can run on top of them. External dependencies have their own free licenses: Limine and limine-protocol (BSD-2-Clause and 0BSD), flanterm (BSD-2-Clause), Wine (**LGPL-2.1-or-later**) and 7-Zip (**LGPL-2.1-or-later**, with BSD-3-Clause and BSD-2-Clause parts; its license is copied to the disk as `/programas/7za-licencia.txt`). MONE's own DLLs in `user/sistema/` use **LGPL-2.1-or-later**. Wine's DLLs are built from their public source code (`scripts/build-wine.sh`) and copied to the disk unchanged; anyone who distributes a MONE disk with them must also offer that source code, as the LGPL requires.

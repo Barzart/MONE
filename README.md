@@ -1,6 +1,10 @@
 # MONE
 
+*Español · [English](README.en.md)*
+
 MONE es un sistema operativo libre y gratuito para la comunidad, escrito desde cero, cuyo objetivo es ejecutar programas de Windows en PCs viejas y nuevas.
+
+MONE tiene dos idiomas principales, español e inglés, al mismo nivel: al instalarlo o al entrar por primera vez pregunta cuál usar. La documentación del proyecto se escribe en los dos idiomas.
 
 El plan completo (arquitectura, etapas, herramientas, licencia y comparación con ReactOS y Wine) está en [docs/plan.md](docs/plan.md).
 
@@ -63,26 +67,35 @@ El plan completo (arquitectura, etapas, herramientas, licencia y comparación co
   - Programas de prueba: `padre.exe` y `hijo.exe`.
   - Como protección, hay un máximo de 64 programas abiertos a la vez.
 
-Siguiente según el plan: programas de consola reales (la consola `cmd` de Wine y 7-Zip) y luego ventanas.
+- **Etapa 6, parte 4: programas de consola reales.**
+  - La consola `cmd.exe` de Wine funciona en MONE, sola o con argumentos: `esperar cmd.exe` abre la consola de comandos de Windows (`dir`, `cd`, `echo`, `set`, `type`, `ver`, redirección a archivos, `&&`) y `esperar cmd.exe /c dir C:\programas` ejecuta un solo comando.
+  - 7-Zip 26.00 de 64 bits (`7za.exe`, el programa oficial, sin cambios) comprime, prueba y extrae archivos `.7z`, también lanzado desde `cmd` porque `cmd` lo encuentra en `PATH`.
+  - Versiones mínimas propias de `user32.dll`, `shell32.dll` y `oleaut32.dll` (en `user/sistema/`), con solo lo que usan estos programas de consola. Cuando MONE tenga ventanas se cambiarán por las completas de Wine. También se agregó `cryptbase.dll` de Wine.
+  - Generador de números aleatorios del kernel (ChaCha20), alimentado por el procesador (RDRAND/RDSEED) y por el momento de las interrupciones. Lo usan los programas que piden números aleatorios seguros y el secreto con el que Windows protege punteros (`ProcessCookie`).
+  - Los comandos `ejecutar` y `esperar` pasan argumentos a los programas de Windows y buscan los `.exe` también en `/sistema/`.
+  - Correcciones: los largos de 32 bits de la consola llegaban con basura (salía memoria de más en pantalla), los comodines de Windows en nombres de archivo (`7za.*`), cambiar el tamaño de un archivo y lectura de líneas con autocompletado.
+
+Siguiente según el plan: MONE 0.1 en USB y luego ventanas (gráficos y ratón).
 
 ## Compilar y probar
 
 Hace falta Linux (o WSL2 en Windows) con estas herramientas:
 
 ```sh
-sudo apt install clang lld make git xorriso qemu-system-x86 ovmf python3 mtools dosfstools ntfs-3g gcc-mingw-w64-x86-64 gcc flex bison
+sudo apt install clang lld make git xorriso qemu-system-x86 ovmf python3 mtools dosfstools ntfs-3g gcc-mingw-w64-x86-64 gcc flex bison p7zip-full
 ```
 
 Luego:
 
 ```sh
 make deps      # descarga Limine, limine-protocol y flanterm
-make wine      # descarga Wine 11.0 y compila sus DLL de Windows (tarda unos minutos, solo la primera vez)
+make wine      # descarga Wine 11.0 y compila sus DLL de Windows y cmd.exe (tarda unos minutos, solo la primera vez)
+make 7zip      # descarga 7-Zip 26.00 de GitHub y comprueba su huella SHA-256
 make           # compila el kernel y crea build/mone.iso
 make disks     # crea discos de prueba FAT32 (MBR y GPT) y NTFS en build/ (NTFS usa sudo y ntfs-3g)
 make run-bios  # arranca en QEMU con BIOS
 make run-uefi  # arranca en QEMU con UEFI
-make test      # arranca con BIOS, UEFI y 4 CPU/4 GiB; prueba procesos, teclado, consola, discos SATA y NVMe, FAT y NTFS, y programas .exe
+make test      # arranca con BIOS, UEFI y 4 CPU/4 GiB; prueba procesos, teclado, consola, discos SATA y NVMe, FAT y NTFS, programas .exe, cmd y 7-Zip
 ```
 
 La ISO `build/mone.iso` también se puede grabar en un USB para probar en una PC real, y abre la consola de comandos de MONE. El teclado usa la distribución latinoamericana (ñ, tildes y AltGr).
@@ -96,6 +109,7 @@ La ISO `build/mone.iso` también se puede grabar en un USB para probar en una PC
 | `kernel/linker.ld` | Cómo se coloca el kernel en memoria |
 | `limine.conf` | Configuración del cargador de arranque |
 | `user/win/` | Programas de Windows de prueba (`.exe`), compilados con MinGW |
+| `user/sistema/` | DLL mínimas propias de MONE (`user32`, `shell32`, `oleaut32`) |
 | `scripts/` | Descarga de dependencias, compilación de Wine y prueba de arranque |
 | `docs/` | Plan y documentación |
 
@@ -103,7 +117,8 @@ La ISO `build/mone.iso` también se puede grabar en un USB para probar en una PC
 
 - No se acepta código de quien haya visto código fuente filtrado de Microsoft, ni nada copiado de Windows.
 - El nombre y el aspecto de MONE no imitan marcas ni logotipos de Windows.
+- Las propuestas y los reportes se aceptan en español o en inglés.
 
 ## Licencia
 
-MONE es software libre bajo la licencia **GPL-2.0-or-later** (ver [LICENSE](LICENSE)). Las bibliotecas de usuario que se añadan más adelante usarán **LGPL-2.1-or-later**, para que cualquier programa pueda ejecutarse sobre ellas. Las dependencias externas tienen sus propias licencias libres: Limine y limine-protocol (BSD-2-Clause y 0BSD), flanterm (BSD-2-Clause) y Wine (**LGPL-2.1-or-later**). Las DLL de Wine se compilan desde su código fuente público (`scripts/build-wine.sh`) y se copian al disco sin cambios; quien distribuya un disco de MONE con ellas debe ofrecer también ese código fuente, como pide la LGPL.
+MONE es software libre bajo la licencia **GPL-2.0-or-later** (ver [LICENSE](LICENSE)). Las bibliotecas de usuario que se añadan más adelante usarán **LGPL-2.1-or-later**, para que cualquier programa pueda ejecutarse sobre ellas. Las dependencias externas tienen sus propias licencias libres: Limine y limine-protocol (BSD-2-Clause y 0BSD), flanterm (BSD-2-Clause), Wine (**LGPL-2.1-or-later**) y 7-Zip (**LGPL-2.1-or-later**, con partes BSD-3-Clause y BSD-2-Clause; su licencia se copia al disco como `/programas/7za-licencia.txt`). Las DLL propias de `user/sistema/` usan **LGPL-2.1-or-later**. Las DLL de Wine se compilan desde su código fuente público (`scripts/build-wine.sh`) y se copian al disco sin cambios; quien distribuya un disco de MONE con ellas debe ofrecer también ese código fuente, como pide la LGPL.

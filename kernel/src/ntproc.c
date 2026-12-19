@@ -20,6 +20,7 @@
 #include "pmm.h"
 #include "rtc.h"
 #include "process.h"
+#include "random.h"
 #include "sched.h"
 #include "timer.h"
 #include "usercopy.h"
@@ -363,7 +364,7 @@ static uint64_t build_params(struct process *p, const char *path, const uint64_t
     put64(b.buf + PP_STDOUT, std[1]);
     put64(b.buf + PP_STDERR, std[2]);
 
-    uint16_t image[300], dir[300], cmd[310];
+    uint16_t image[300], dir[300];
     nt_mone_to_dos(path, image, 300);
     size_t n = 0;
     while (image[n] != 0) n++;
@@ -372,14 +373,38 @@ static uint64_t build_params(struct process *p, const char *path, const uint64_t
     size_t cut = n;
     while (cut > 0 && dir[cut - 1] != '\\') cut--;
     dir[cut] = 0;
-    cmd[0] = '"';
-    memcpy(cmd + 1, image, n * 2);
-    cmd[n + 1] = '"';
-    cmd[n + 2] = 0;
+    /* Línea de comandos por omisión: "programa" y los argumentos. */
+    size_t args_len = 0;
+    if (o->args != NULL) {
+        while (o->args[args_len] != '\0' && args_len < 4096) args_len++;
+    }
+    uint16_t *cmd = kmalloc((n + 4 + args_len) * 2);
+    if (cmd == NULL) { kfree(b.buf); return 0; }
+    size_t c = 0;
+    cmd[c++] = '"';
+    memcpy(cmd + c, image, n * 2);
+    c += n;
+    cmd[c++] = '"';
+    if (args_len > 0) {
+        cmd[c++] = ' ';
+        const char *a = o->args, *end = o->args + args_len;
+        while (a < end && *a != '\0') {
+            uint32_t cp = utf8_next(&a);
+            if (cp >= 0x10000) { /* Cabe: 4 bytes de UTF-8 dan 2 de UTF-16. */
+                cp -= 0x10000;
+                cmd[c++] = (uint16_t)(0xd800 | (cp >> 10));
+                cmd[c++] = (uint16_t)(0xdc00 | (cp & 0x3ff));
+            } else {
+                cmd[c++] = (uint16_t)cp;
+            }
+        }
+    }
+    cmd[c] = 0;
     params_string(&b, PP_CURDIR, o->curdir != NULL ? o->curdir : dir, 260);
     params_string(&b, PP_DLL_PATH, NULL, 0);
     params_string(&b, PP_IMAGE_PATH, image, 0);
     params_string(&b, PP_COMMAND_LINE, o->cmdline != NULL ? o->cmdline : cmd, 0);
+    kfree(cmd);
     params_string(&b, PP_WINDOW_TITLE, o->title != NULL ? o->title : image, 0);
     uint16_t desktop[20];
     ascii_to_utf16("WinSta0\\Default", desktop, 20);
@@ -1105,9 +1130,19 @@ ntstatus nt_NtQueryInformationProcess(struct interrupt_frame *f, const uint64_t 
     case 34: /* ProcessExecuteFlags: protección de ejecución (NX) activa */
         put32(b, 0x2 | 0x8);
         return put_info(a[2], a[3], a[4], b, 4);
-    case 36: /* ProcessCookie */
-        put32(b, (uint32_t)(timer_ticks() * 2654435761u) ^ 0x4d4f4e45u);
+    case 36: { /* ProcessCookie: secreto con el que ntdll cifra punteros
+               * (EncodePointer). Debe ser imposible de adivinar. */
+        if (p->cookie == 0) {
+            uint32_t c = 0;
+            while (c == 0) random_bytes(&c, sizeof(c));
+            p->cookie = c;
+        }
+        put32(b, p->cookie);
         return put_info(a[2], a[3], a[4], b, 4);
+    }
+    case 21: /* ProcessAffinityMask: los programas corren en un procesador. */
+        put64(b, 1);
+        return put_info(a[2], a[3], a[4], b, 8);
     case 37: /* ProcessImageInformation */
         return put_info(a[2], a[3], a[4], p->image_info, 0x40);
     case 27: /* ProcessImageFileName */
@@ -1131,7 +1166,7 @@ ntstatus nt_NtQueryInformationProcess(struct interrupt_frame *f, const uint64_t 
             uvm_read(p, text, name, len);
             name[len / 2] = 0;
         }
-        return nt_put_unicode_result(name, a[2], a[3], a[4]);
+        return nt_put_unicode_result(name, a[2], a[3], a[4], false);
     }
     default:
         kprintf("MONE: NtQueryInformationProcess clase %u no soportada\n", cls);

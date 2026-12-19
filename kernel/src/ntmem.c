@@ -376,7 +376,7 @@ ntstatus nt_NtQueryVirtualMemory(struct interrupt_frame *f, const uint64_t *a) {
         /* MemoryMappedFilenameInformation: nombre del archivo proyectado. */
         struct uvm_region *r = uvm_find(p, addr);
         if (r == NULL || r->section == NULL || r->section->nt_name[0] == 0) return STATUS_INVALID_ADDRESS;
-        return nt_put_unicode_result(r->section->nt_name, a[3], a[4], a[5]);
+        return nt_put_unicode_result(r->section->nt_name, a[3], a[4], a[5], true);
     }
     if (cls != 0) return STATUS_INVALID_INFO_CLASS;
     if (a[4] < 0x30) return STATUS_INFO_LENGTH_MISMATCH;

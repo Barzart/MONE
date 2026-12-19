@@ -418,21 +418,27 @@ static ntstatus console_ioctl(struct nt_file *f, uint32_t code, uint64_t in, uin
         if (in_len < 4 || !get_user32(in, &f->console_mode)) return STATUS_INVALID_PARAMETER;
         return STATUS_SUCCESS;
     case CONDRV(10, 1): /* READ_CONSOLE: texto UTF-16 */
+    case CONDRV(24, 1): /* READ_CONSOLE_CONTROL: igual, con el estado de las teclas
+                         * de control (4 bytes) delante; sin autocompletar aún. */
     case CONDRV(11, 1): { /* READ_FILE: bytes */
         if (f->kind != NT_FILE_CONSOLE_IN) return STATUS_INVALID_HANDLE;
         char tmp[256];
-        bool wide = code == CONDRV(10, 1);
+        bool wide = code != CONDRV(11, 1);
+        size_t head = code == CONDRV(24, 1) ? 4 : 0;
+        if (out_len < head) return STATUS_BUFFER_TOO_SMALL;
+        out_len -= head;
         size_t max = wide ? out_len / 2 : out_len;
         size_t n = console_read(tmp, max < sizeof(tmp) ? max : sizeof(tmp));
         if (!wide) return put_out(out, out_len, tmp, n, info);
-        uint16_t w[256];
-        size_t count = 0;
+        uint16_t w[2 + 256];
+        size_t count = head / 2;
+        w[0] = w[1] = 0;
         const char *s = tmp, *end = tmp + n;
-        while (s < end && count < 256) {
+        while (s < end && count < 2 + 256) {
             uint32_t cp = utf8_next(&s);
             w[count++] = cp > 0xffff ? 0xfffd : (uint16_t)cp;
         }
-        return put_out(out, out_len, w, count * 2, info);
+        return put_out(out, out_len + head, w, count * 2, info);
     }
     case CONDRV(30, 2): { /* WRITE_CONSOLE: texto UTF-16 */
         uint16_t w[128];
@@ -494,7 +500,8 @@ ntstatus nt_NtDeviceIoControlFile(struct interrupt_frame *fr, const uint64_t *a)
     if (f == NULL) return STATUS_INVALID_HANDLE;
     if (f->kind != NT_FILE_CONSOLE_IN && f->kind != NT_FILE_CONSOLE_OUT) return STATUS_INVALID_DEVICE_REQUEST;
     uint64_t info = 0;
-    ntstatus st = console_ioctl(f, (uint32_t)a[5], a[6], a[7], a[8], a[9], &info);
+    /* Los largos son ULONG: en la pila traen basura en la parte alta. */
+    ntstatus st = console_ioctl(f, (uint32_t)a[5], a[6], (uint32_t)a[7], a[8], (uint32_t)a[9], &info);
     nt_set_iosb(a[4], st, info);
     signal_event(a[1]);
     return st;
@@ -579,6 +586,17 @@ static void network_info(uint8_t *b, const struct file_facts *x) {
     put32(b + 0x34, 0);
 }
 
+/* Número del archivo (FileId): sale de su ruta, igual para cada vez que se
+ * abre. Nunca la dirección del kernel, que ayudaría a un atacante. */
+static uint64_t file_id(const struct nt_file *f) {
+    uint64_t h = 0xcbf29ce484222325ull; /* FNV-1a */
+    for (const char *c = f->path; *c != '\0'; c++) {
+        char ch = *c >= 'A' && *c <= 'Z' ? (char)(*c + 32) : *c;
+        h = (h ^ (uint8_t)ch) * 0x100000001b3ull;
+    }
+    return h & 0x7fffffffffffffffull;
+}
+
 /* Nombre sin unidad ("\windows\system32\x.dll"), UTF-16. */
 static size_t file_name(struct nt_file *f, uint16_t *out, size_t count) {
     uint16_t full[300];
@@ -610,8 +628,15 @@ ntstatus nt_NtQueryInformationFile(struct interrupt_frame *fr, const uint64_t *a
         n = 0x18;
         break;
     case 6:  /* FileInternalInformation */
-        put64(b, (uint64_t)f);
+        put64(b, file_id(f));
         n = 8;
+        break;
+    case 68: /* FileStatInformation */
+        put64(b, file_id(f));
+        network_info(b + 8, &x);
+        put32(b + 0x40, 1);        /* NumberOfLinks */
+        put32(b + 0x44, f->access); /* EffectiveAccess */
+        n = 0x48;
         break;
     case 7:  /* FileEaInformation */
         n = 4;
@@ -634,7 +659,7 @@ ntstatus nt_NtQueryInformationFile(struct interrupt_frame *fr, const uint64_t *a
         if (cls == 18) {
             basic_info(b, &x);
             standard_info(b + 0x28, &x, f->delete_on_close);
-            put64(b + 0x40, (uint64_t)f);
+            put64(b + 0x40, file_id(f));
             put32(b + 0x4c, f->access);
             put64(b + 0x50, f->vf != NULL ? (uint64_t)vfs_seek(f->vf, 0, 1) : 0);
             put32(b + 0x58, f->options & 0x3e);
@@ -697,9 +722,11 @@ ntstatus nt_NtSetInformationFile(struct interrupt_frame *fr, const uint64_t *a) 
         uint64_t size;
         if (a[3] < 8 || !get_user64(a[2], &size)) return STATUS_INVALID_PARAMETER;
         if (f->vf == NULL) return STATUS_ACCESS_DENIED;
+        /* FileAllocationInformation solo reserva espacio: no cambia nada aquí. */
         if (cls == 20 && size != vfs_size(f->vf)) {
-            kprintf("MONE: cambiar el tamano de un archivo todavia no esta soportado\n");
-            st = STATUS_NOT_SUPPORTED;
+            int err = vfs_truncate(f->vf, size);
+            if (err == FAT_ERR_TOO_BIG) st = STATUS_DISK_FULL;
+            else if (err != 0) st = vfs_status(err);
         }
         break;
     }
@@ -887,19 +914,58 @@ static bool dir_visit(const struct vfs_entry *e, void *ctx) {
 }
 
 /* ¿Encaja name con el patrón de Windows (* y ?), sin distinguir mayúsculas? */
+/* Comodines de nombres de archivo, como en Windows. Además de * y ?, kernelbase
+ * manda los "comodines DOS": < (como * pero sin pasar del último punto),
+ * > (un carácter, o ninguno ante un punto o al final) y " (un punto, o
+ * nada al final). FindFirstFile("7za.*") pide 7za"*.
+ * Se recorre el patrón una vez llevando el conjunto de posiciones del nombre
+ * a las que se puede llegar: tiempo proporcional a patrón × nombre, sin
+ * recursión. (Probar cada reparto de los * podía tardar años con un patrón
+ * como "*****...a", y un programa lo usaría para colgar el sistema.) */
+#define MATCH_MAX_NAME 512
+
 static bool match(const uint16_t *pat, size_t plen, const uint16_t *name, size_t nlen) {
-    if (plen == 0) return nlen == 0;
-    if (pat[0] == '*') {
-        for (size_t i = 0; i <= nlen; i++) {
-            if (match(pat + 1, plen - 1, name + i, nlen - i)) return true;
+    if (nlen > MATCH_MAX_NAME) return false;
+    bool cur[MATCH_MAX_NAME + 1], next[MATCH_MAX_NAME + 1];
+    size_t last_dot = nlen; /* nlen: sin punto. */
+    for (size_t i = 0; i < nlen; i++) if (name[i] == '.') last_dot = i;
+    for (size_t j = 0; j <= nlen; j++) cur[j] = j == 0;
+    for (size_t k = 0; k < plen; k++) {
+        uint16_t c = pat[k];
+        bool any = false;
+        for (size_t j = 0; j <= nlen; j++) next[j] = false;
+        if (c == '*') {
+            bool on = false;
+            for (size_t j = 0; j <= nlen; j++) { on = on || cur[j]; next[j] = on; }
+        } else if (c == '<') {
+            /* Desde j se puede llegar hasta el último punto (sin pasarlo) o al final. */
+            size_t reach = 0;
+            bool on = false;
+            for (size_t j = 0; j <= nlen; j++) {
+                if (cur[j]) {
+                    size_t limit = last_dot != nlen && last_dot >= j ? last_dot : nlen;
+                    if (!on || limit > reach) reach = limit;
+                    on = true;
+                }
+                if (on && j <= reach) next[j] = true;
+            }
+        } else {
+            for (size_t j = 0; j <= nlen; j++) {
+                if (!cur[j]) continue;
+                if (c == '>') {
+                    if (j == nlen || name[j] == '.') next[j] = true; else next[j + 1] = true;
+                } else if (c == '"') {
+                    if (j == nlen) next[j] = true;
+                    else if (name[j] == '.') next[j + 1] = true;
+                } else if (j < nlen && (c == '?' || unicode_fold(c) == unicode_fold(name[j]))) {
+                    next[j + 1] = true;
+                }
+            }
         }
-        return false;
+        for (size_t j = 0; j <= nlen; j++) { cur[j] = next[j]; any = any || cur[j]; }
+        if (!any) return false;
     }
-    if (nlen == 0) return false;
-    if (pat[0] == '?' || unicode_fold(pat[0]) == unicode_fold(name[0])) {
-        return match(pat + 1, plen - 1, name + 1, nlen - 1);
-    }
-    return false;
+    return cur[nlen];
 }
 
 static size_t to_utf16(const char *s, uint16_t *out, size_t count) {

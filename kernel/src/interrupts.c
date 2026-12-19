@@ -7,6 +7,7 @@
 #include "cpu.h"
 #include "gdt.h"
 #include "interrupts.h"
+#include "random.h"
 #include "process.h"
 #include "usercopy.h"
 #include "nt.h"
@@ -111,6 +112,7 @@ bool usercopy_fixup(uint64_t *rip) {
 void interrupt_dispatch(struct interrupt_frame *frame) {
     uint64_t v = frame->vector;
 
+    if (v >= 32) random_add_entropy(v ^ frame->rip);
     if (handlers[v] != NULL) {
         /* El fin de interrupción va antes del manejador: el del temporizador
          * puede cambiar de hilo y no volver aquí hasta mucho después.
