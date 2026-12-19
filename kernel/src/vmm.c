@@ -17,6 +17,8 @@
 #define PTE_PAT_4K    (1ULL << 7)  /* En tablas de nivel 1: bit PAT. */
 #define PTE_PAT_2M    (1ULL << 12)
 #define PTE_ADDR_MASK 0x000ffffffffff000ULL
+#define PTE_PARKED    (1ULL << 9)  /* Sin acceso, pero la página física sigue siendo del proceso. */
+#define PTE_SHARED    (1ULL << 10) /* Página común a varios procesos: no se libera con el espacio. */
 
 #define HUGE_PAGE_SIZE 0x200000ULL
 
@@ -273,7 +275,7 @@ void vmm_destroy_space(uint64_t space) {
                 if (!(pd[k] & PTE_PRESENT)) continue;
                 uint64_t *pt = phys_to_virt(pd[k] & PTE_ADDR_MASK);
                 for (int l = 0; l < 512; l++) {
-                    if (pt[l] & PTE_PRESENT) {
+                    if ((pt[l] & (PTE_PRESENT | PTE_PARKED)) && !(pt[l] & PTE_SHARED)) {
                         pmm_free_page(pt[l] & PTE_ADDR_MASK);
                     }
                 }
@@ -284,4 +286,54 @@ void vmm_destroy_space(uint64_t space) {
         pmm_free_page(root[i] & PTE_ADDR_MASK);
     }
     pmm_free_page(space);
+}
+
+/* --- Páginas de un proceso, una por una (memoria virtual de Windows) --- */
+
+static uint64_t *pte_in(uint64_t space, uint64_t virt, bool create) {
+    uint64_t *root = phys_to_virt(space);
+    uint64_t *pdpt = next_table(root, (virt >> 39) & 0x1ff, create);
+    if (pdpt == NULL) return NULL;
+    uint64_t *pd = next_table(pdpt, (virt >> 30) & 0x1ff, create);
+    if (pd == NULL) return NULL;
+    uint64_t *pt = next_table(pd, (virt >> 21) & 0x1ff, create);
+    if (pt == NULL) return NULL;
+    return &pt[(virt >> 12) & 0x1ff];
+}
+
+static void flush_if_current(uint64_t space, uint64_t virt) {
+    if (read_cr3() == space) invlpg(virt);
+}
+
+uint64_t vmm_page_in(uint64_t space, uint64_t virt) {
+    uint64_t *pte = pte_in(space, virt, false);
+    if (pte == NULL || !(*pte & (PTE_PRESENT | PTE_PARKED))) return 0;
+    return *pte & PTE_ADDR_MASK;
+}
+
+bool vmm_page_shared(uint64_t space, uint64_t virt) {
+    uint64_t *pte = pte_in(space, virt, false);
+    return pte != NULL && (*pte & (PTE_PRESENT | PTE_PARKED)) && (*pte & PTE_SHARED);
+}
+
+void vmm_set_page(uint64_t space, uint64_t virt, uint64_t phys, uint64_t flags, bool access, bool shared) {
+    uint64_t *pte = pte_in(space, virt, true);
+    uint64_t v = (phys & PTE_ADDR_MASK) | (shared ? PTE_SHARED : 0);
+    if (access) {
+        v |= PTE_PRESENT | (flags & (VMM_WRITE | VMM_USER | VMM_NO_EXEC));
+    } else {
+        v |= PTE_PARKED;
+    }
+    *pte = v;
+    flush_if_current(space, virt);
+}
+
+uint64_t vmm_take_page(uint64_t space, uint64_t virt, bool *shared) {
+    uint64_t *pte = pte_in(space, virt, false);
+    if (pte == NULL || !(*pte & (PTE_PRESENT | PTE_PARKED))) return 0;
+    uint64_t phys = *pte & PTE_ADDR_MASK;
+    if (shared != NULL) *shared = (*pte & PTE_SHARED) != 0;
+    *pte = 0;
+    flush_if_current(space, virt);
+    return phys;
 }

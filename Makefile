@@ -2,6 +2,7 @@
 # Construcción de MONE.
 #
 #   make deps       descarga Limine, limine-protocol y flanterm
+#   make wine       compila las DLL de Wine (ntdll, kernel32...) para el disco
 #   make            compila el kernel y crea build/mone.iso
 #   make run-bios   arranca la ISO en QEMU con BIOS
 #   make run-uefi   arranca la ISO en QEMU con UEFI (OVMF)
@@ -33,24 +34,28 @@ USER_PROGS := $(shell sed -n 's/^PROGRAM.\([a-z_0-9]*\),.*/\1/p' kernel/src/prog
 USER_ELFS  := $(patsubst %,$(BUILD)/user/%.elf,$(USER_PROGS))
 # Programas que solo van en el disco de prueba, no dentro del kernel.
 DISK_ONLY_PROGS := saludo archivos
-# Compatibilidad con Windows: DLL propias de MONE (clang, destino MinGW) y
-# programas .exe de prueba compilados con MinGW (gcc), como cualquier .exe.
-WIN_DLLS := ntdll kernel32
-WIN_EXES := hola vuelve flotante falta
+# Compatibilidad con Windows: las DLL de Wine (ntdll, kernel32, msvcrt...)
+# compiladas con MinGW por scripts/build-wine.sh; el kernel de MONE atiende
+# sus llamadas al sistema. Los .exe de prueba se compilan con MinGW (gcc),
+# como cualquier programa de Windows.
+WINE_VERSION := 11.0
+WINE_DIR := $(BUILD)/wine
+WINE_DLLS := ntdll kernelbase kernel32 msvcrt ucrtbase apisetschema
+WINE_NLS := locale l_intl sortdefault c_437 c_850 c_1252 c_20127 normnfc normnfd normnfkc normnfkd normidna
+WINE_STAMP := $(WINE_DIR)/VERSION
+WIN_EXES := hola vuelve flotante falta holamundo
 WIN_CC   := x86_64-w64-mingw32-gcc
-WIN_DLL_CFLAGS := --target=x86_64-w64-mingw32 -std=c17 -O2 -Wall -Wextra \
-    -ffreestanding -fno-builtin -fno-stack-protector -mno-stack-arg-probe -nostdlib
-WIN_DLL_FILES := $(patsubst %,$(BUILD)/win/%.dll,$(WIN_DLLS))
 WIN_EXE_FILES := $(patsubst %,$(BUILD)/win/%.exe,$(WIN_EXES))
 
 DISK_FILES := docs/leeme-disco.txt=/leeme.txt \
     $(foreach p,$(USER_PROGS) $(DISK_ONLY_PROGS),$(BUILD)/user/$(p).elf=/programas/$(p).elf) \
-    $(foreach d,$(WIN_DLLS),$(BUILD)/win/$(d).dll=/sistema/$(d).dll) \
+    $(foreach d,$(WINE_DLLS),$(WINE_DIR)/$(d).dll=/sistema/$(d).dll) \
+    $(foreach n,$(WINE_NLS),$(WINE_DIR)/nls/$(n).nls=/sistema/nls/$(n).nls) \
     $(foreach e,$(WIN_EXES),$(BUILD)/win/$(e).exe=/programas/$(e).exe) \
     docs/plan.md="/documentos/plan de MONE.md"
 DISK_DEPS := docs/leeme-disco.txt docs/plan.md scripts/make-disk.py \
     $(patsubst %,$(BUILD)/user/%.elf,$(USER_PROGS) $(DISK_ONLY_PROGS)) \
-    $(WIN_DLL_FILES) $(WIN_EXE_FILES)
+    $(WINE_STAMP) $(WIN_EXE_FILES)
 USER_CFLAGS := \
     --target=x86_64-unknown-elf -std=c17 -O2 -Wall -Wextra \
     -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -fno-pie \
@@ -67,7 +72,7 @@ OBJS := $(patsubst %.c,$(BUILD)/obj/%.o,$(SRCS)) $(patsubst %.S,$(BUILD)/obj/%.o
         $(BUILD)/obj/programs-data.o
 
 .SECONDARY:
-.PHONY: all deps disks run-bios run-uefi test clean
+.PHONY: all deps disks wine run-bios run-uefi test clean
 
 all: $(ISO)
 
@@ -91,19 +96,26 @@ $(BUILD)/user/%.elf: user/%.c user/lib/mone.c user/lib/mone.h user/user.ld
 	$(LD) -nostdlib -static -z max-page-size=0x1000 -T user/user.ld \
 	    $(BUILD)/user/$*.o $(BUILD)/user/$*-mone.o -o $@
 
-$(BUILD)/win/ntdll.dll: user/win/ntdll.c user/win/mone-syscall.h
-	@mkdir -p $(dir $@)
-	$(CC) $(WIN_DLL_CFLAGS) -shared -fuse-ld=lld -Wl,--entry=DllMainCRTStartup \
-	    -Wl,--out-implib,$(BUILD)/win/libntdll.a $< -o $@
+$(WINE_STAMP): scripts/build-wine.sh
+	./scripts/build-wine.sh $(WINE_VERSION) $(WINE_DIR)
 
-$(BUILD)/win/kernel32.dll: user/win/kernel32.c user/win/kernel32.def $(BUILD)/win/ntdll.dll
-	@mkdir -p $(dir $@)
-	$(CC) $(WIN_DLL_CFLAGS) -shared -fuse-ld=lld -Wl,--entry=DllMainCRTStartup \
-	    -Wl,--out-implib,$(BUILD)/win/libkernel32.a user/win/kernel32.c user/win/kernel32.def \
-	    -L$(BUILD)/win -lntdll -o $@
+wine: $(WINE_STAMP)
 
-# Los .exe se enlazan con las bibliotecas de importación de MinGW, no con las
-# de MONE: así son iguales a los que se harían para Windows.
+# Los .exe se enlazan con las bibliotecas de importación de MinGW: así son
+# iguales a los que se harían para Windows. hola, vuelve y flotante no usan
+# la biblioteca de C (empiezan en "inicio"); holamundo es un programa de C
+# normal, con printf de msvcrt.dll.
+$(BUILD)/win/holamundo.exe: user/win/holamundo.c
+	@mkdir -p $(dir $@)
+	$(WIN_CC) -O2 -Wall $< -o $@
+
+# falta.exe usa una función que no existe en kernel32.dll, para comprobar
+# que MONE lo explica en lugar de fallar.
+$(BUILD)/win/falta.exe: user/win/falta.c user/win/falta.def
+	@mkdir -p $(dir $@)
+	x86_64-w64-mingw32-dlltool -d user/win/falta.def -l $(BUILD)/win/libfalta.a
+	$(WIN_CC) -O2 -Wall -nostdlib -e inicio $< $(BUILD)/win/libfalta.a -lkernel32 -o $@
+
 $(BUILD)/win/%.exe: user/win/%.c
 	@mkdir -p $(dir $@)
 	$(WIN_CC) -O2 -Wall -nostdlib -e inicio $< -lkernel32 -o $@

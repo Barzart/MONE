@@ -11,7 +11,9 @@
 #   4. la consola lanza un programa y espera a que termine ("esperar hola"),
 #   5. con disco: se monta la partición FAT32, se lee un archivo de texto con
 #      acentos, se lista una carpeta y se ejecuta un programa que solo existe
-#      en el disco.
+#      en el disco,
+#   6. con disco: corren programas de Windows (.exe) con las DLL de Wine
+#      (kernel32, msvcrt), incluido un "hola mundo" con printf y archivos.
 # Uso: scripts/test-boot.sh <ruta-iso> <ruta-ovmf>
 set -u
 
@@ -124,6 +126,7 @@ probar() {
 
     if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
         teclear "$sock" "esperar hola.exe"
+        esperar "$log" "Hola desde un programa de Windows" || resultado="FALLO (no ejecuto el .exe de Windows)"
         esperar "$log" "(hola) termino con codigo 0" || resultado="FALLO (no ejecuto el .exe de Windows)"
     fi
     if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
@@ -138,7 +141,12 @@ probar() {
     fi
     if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
         teclear "$sock" "esperar falta.exe"
-        esperar "$log" "necesita Beep de KERNEL32.dll" || resultado="FALLO (no aviso de una funcion que falta)"
+        esperar "$log" "FuncionQueNoExiste de kernel32.dll" || resultado="FALLO (no aviso de una funcion que falta)"
+    fi
+    if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
+        teclear "$sock" "esperar holamundo.exe"
+        esperar "$log" "Hola, mundo desde printf en MONE." || resultado="FALLO (printf de msvcrt de Wine)"
+        esperar "$log" "(holamundo) termino con codigo 0" || resultado="FALLO (holamundo.exe no uso bien archivos)"
     fi
     if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
         teclear "$sock" "esperar archivos"

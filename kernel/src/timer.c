@@ -5,12 +5,14 @@
 #include "interrupts.h"
 #include "sched.h"
 #include "timer.h"
+#include "nt.h"
 
 static volatile uint64_t ticks;
 
 static void on_tick(struct interrupt_frame *frame) {
     (void)frame;
     ticks++;
+    nt_tick();
     sched_tick(ticks);
 }
 

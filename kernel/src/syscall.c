@@ -14,6 +14,8 @@
 #include "vmm.h"
 #include "heap.h"
 #include "fat.h"
+#include "interrupts.h"
+#include "nt.h"
 
 void syscall_entry(void);
 
@@ -170,8 +172,7 @@ static int64_t sys_write(uint64_t buf, uint64_t len) {
     return (int64_t)len;
 }
 
-int64_t syscall_dispatch(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5) {
-    (void)a4; (void)a5;
+static int64_t mone_syscall(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3) {
     switch (num) {
     case SYS_EXIT:
         process_exit((int)a1);
@@ -210,4 +211,15 @@ int64_t syscall_dispatch(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, ui
     default:
         return -1;
     }
+}
+
+/* Lo llama syscall_entry con los registros del programa. Los programas de
+ * Windows usan los números de llamada de ntdll; los de MONE, los propios. */
+void syscall_dispatch(struct interrupt_frame *f) {
+    struct process *p = process_current();
+    if (p->windows) {
+        nt_syscall(f);
+        return;
+    }
+    f->rax = (uint64_t)mone_syscall(f->rax, f->rdi, f->rsi, f->rdx);
 }

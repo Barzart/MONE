@@ -45,4 +45,16 @@ uint64_t vmm_lookup_in(uint64_t space, uint64_t virt, uint64_t *flags_out);
 /* Libera la mitad inferior del espacio (páginas y tablas) y la tabla principal. */
 void vmm_destroy_space(uint64_t space);
 
+/* Para la memoria virtual de los programas de Windows. Una página puede estar
+ * "aparcada": sigue siendo del proceso pero sin acceso (PAGE_NOACCESS). */
+#include <stdbool.h>
+/* Página física en virt (accesible o aparcada), o 0. */
+uint64_t vmm_page_in(uint64_t space, uint64_t virt);
+/* ¿La página es común a varios procesos (no se libera con el espacio)? */
+bool vmm_page_shared(uint64_t space, uint64_t virt);
+/* Asocia (o cambia los permisos de) una página. shared: no se libera con el espacio. */
+void vmm_set_page(uint64_t space, uint64_t virt, uint64_t phys, uint64_t flags, bool access, bool shared);
+/* Quita la página y devuelve su dirección física (0 si no había). */
+uint64_t vmm_take_page(uint64_t space, uint64_t virt, bool *shared);
+
 #endif

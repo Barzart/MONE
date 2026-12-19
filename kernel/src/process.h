@@ -3,6 +3,7 @@
 #ifndef MONE_PROCESS_H
 #define MONE_PROCESS_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -13,6 +14,8 @@ enum process_state {
 
 struct thread;
 struct vfs_file;
+struct ntobj;
+struct uvm_region;
 
 #define PROCESS_MAX_FILES 16
 
@@ -29,8 +32,26 @@ struct process {
     int exit_code;
     struct thread *thread;
     struct vfs_file *files[PROCESS_MAX_FILES]; /* Archivos abiertos. */
+    /* Programas de Windows (ver nt.h). */
+    bool windows;
+    struct ntobj **handles;     /* Tabla de handles; el handle h es handles[h / 4 - 1]. */
+    uint32_t handle_count;
+    struct uvm_region *regions; /* Memoria virtual reservada, ordenada por dirección. */
+    uint64_t peb;
+    uint64_t image_base;
+    uint64_t ntdll_base;
+    struct ntobj *self;         /* El objeto "proceso" que ven los handles. */
+    uint8_t image_info[0x40];   /* SECTION_IMAGE_INFORMATION del .exe. */
+    uint32_t nt_exit_status;
     struct process *next;
 };
+
+/* Crea un proceso vacío (con su espacio de memoria), aún sin hilo. */
+struct process *process_create(const char *name);
+/* Crea el hilo que entra en modo usuario en p->entry con rsp = p->user_rsp. */
+bool process_start(struct process *p);
+/* Descarta un proceso que no llegó a arrancar. */
+void process_abort(struct process *p);
 
 /* Carga un programa ELF y lo pone en marcha. Devuelve NULL si falla. */
 struct process *process_spawn(const char *name, const void *elf, size_t size);

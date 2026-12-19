@@ -14,6 +14,7 @@ enum thread_state {
 };
 
 struct process;
+struct ntobj;
 
 struct thread {
     uint64_t rsp;          /* Pila del kernel guardada al cambiar de hilo. */
@@ -25,6 +26,10 @@ struct thread {
     uint64_t wake_tick;
     struct process *process; /* NULL si es un hilo del kernel. */
     uint8_t *fpu;            /* Registros x87/SSE guardados (512 bytes, alineados a 16). */
+    uint64_t gs_base;        /* Programas de Windows: el TEB del hilo (gs:0). */
+    struct ntobj *ntobj;     /* Programas de Windows: el objeto "hilo" (ver nt.h). */
+    volatile bool nt_alerted; /* NtAlertThreadByThreadId pendiente. */
+    int nt_in_exception;      /* Excepciones entregadas sin NtContinue (evita bucles). */
     void *fpu_alloc;
     struct thread *next;     /* Lista de todos los hilos. */
 };

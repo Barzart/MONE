@@ -73,6 +73,8 @@ static void fpu_init(void) {
     cr0 &= ~(1ull << 2);  /* EM: sin emulación */
     cr0 |= (1ull << 1);   /* MP */
     cr0 &= ~(1ull << 3);  /* TS */
+    cr0 |= (1ull << 16);  /* WP: el kernel también respeta las páginas de solo lectura
+                           * de los programas al copiarles datos. */
     __asm__ volatile ("mov %0, %%cr0" : : "r"(cr0));
     __asm__ volatile ("mov %%cr4, %0" : "=r"(cr4));
     cr4 |= (1ull << 9) | (1ull << 10); /* OSFXSR, OSXMMEXCPT */
@@ -110,7 +112,7 @@ static void schedule(void) {
         if (next->fpu != NULL) __asm__ volatile ("fxrstor (%0)" : : "r"(next->fpu) : "memory");
         vmm_switch_space(next->process != NULL ? process_space(next->process) : vmm_kernel_space());
         /* GS del programa: los de Windows tienen ahí su TEB. */
-        wrmsr(0xc0000101, next->process != NULL ? next->process->gs_base : 0); /* IA32_GS_BASE */
+        wrmsr(0xc0000101, next->gs_base); /* IA32_GS_BASE */
         switch_context(&prev->rsp, next->rsp);
     }
     irq_restore(flags);
@@ -181,6 +183,7 @@ struct thread *thread_create(const char *name, thread_entry entry, void *arg, st
     t->kstack = stack;
     t->kstack_top = ((uint64_t)stack + KERNEL_STACK_SIZE) & ~0xfULL;
     t->process = process;
+    t->gs_base = process != NULL ? process->gs_base : 0;
 
     /* Pila inicial con la forma que espera switch_context: seis registros
      * (r15, r14, r13, r12, rbp, rbx) y la dirección de retorno. */

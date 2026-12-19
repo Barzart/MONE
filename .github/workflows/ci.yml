@@ -13,10 +13,27 @@ jobs:
       - name: Instalar herramientas
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang lld make xorriso qemu-system-x86 ovmf python3 mtools dosfstools ntfs-3g gcc-mingw-w64-x86-64
+          sudo apt-get install -y clang lld make xorriso qemu-system-x86 ovmf python3 mtools dosfstools ntfs-3g gcc-mingw-w64-x86-64 gcc flex bison git
 
       - name: Descargar dependencias
         run: make deps
+
+      # Compilar Wine tarda varios minutos: se guarda el resultado y solo se
+      # repite si cambia el script. Al subir de versión de Wine, cambia
+      # también la clave.
+      - name: Recuperar las DLL de Wine ya compiladas
+        id: cache-wine
+        uses: actions/cache@v4
+        with:
+          path: build/wine
+          key: wine-11.0-${{ hashFiles('scripts/build-wine.sh') }}
+
+      - name: Compilar las DLL de Wine (solo si no estaban guardadas)
+        run: |
+          if [ "${{ steps.cache-wine.outputs.cache-hit }}" = "true" ]; then
+            find build/wine -type f -exec touch {} +
+          fi
+          make wine
 
       - name: Compilar
         run: make
