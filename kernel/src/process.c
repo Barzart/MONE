@@ -153,6 +153,22 @@ void process_kill_others(void) {
     if (flags & 0x200) __asm__ volatile ("sti");
 }
 
+void process_kill(struct process *p, int code) {
+    uint64_t flags = sched_lock();
+    if (!p->terminating) {
+        p->terminating = true;
+        p->exit_code = code;
+        p->nt_exit_status = (uint32_t)code;
+    }
+    for (struct thread *t = sched_threads(); t != NULL; t = t->next) {
+        if (t->process == p && t->state != THREAD_DEAD) {
+            t->kill_pending = true;
+            thread_wake(t);
+        }
+    }
+    sched_unlock(flags);
+}
+
 void process_user_return(void) {
     struct thread *t = thread_current();
     if (t->process == NULL) {

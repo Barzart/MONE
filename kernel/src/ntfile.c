@@ -928,6 +928,8 @@ ntstatus nt_NtQueryDirectoryFile(struct interrupt_frame *fr, const uint64_t *a) 
     case 12: fixed = 0x0c; name_len_off = 0x08; break;  /* FileNamesInformation */
     case 37: fixed = 0x68; name_len_off = 0x3c; break;  /* FileIdBothDirectoryInformation */
     case 38: fixed = 0x50; name_len_off = 0x3c; break;  /* FileIdFullDirectoryInformation */
+    case 60: fixed = 0x58; name_len_off = 0x3c; break;  /* FileIdExtdDirectoryInformation */
+    case 63: fixed = 0x72; name_len_off = 0x3c; break;  /* FileIdExtdBothDirectoryInformation */
     default:
         kprintf("MONE: NtQueryDirectoryFile clase %u no soportada\n", cls);
         return STATUS_INVALID_INFO_CLASS;

@@ -57,7 +57,13 @@ El plan completo (arquitectura, etapas, herramientas, licencia y comparación co
   - Programas de prueba: `hilos.exe` (4 hilos que suman a la vez, TLS, hilo suspendido) y `registro.exe`.
   - El comando `ps` muestra los hilos suspendidos.
 
-Siguiente según el plan: procesos hijos (`CreateProcess`), más programas de consola reales y luego ventanas.
+- **Etapa 6, parte 3: un programa abre otros programas.**
+  - `CreateProcess` funciona: el hijo recibe su línea de comandos, su carpeta, las variables de entorno del padre y, si se pide, su entrada y salida (por ejemplo, un archivo).
+  - El padre espera al hijo y lee su código de salida, puede crearlo detenido y arrancarlo después, y puede terminarlo (`TerminateProcess`).
+  - Programas de prueba: `padre.exe` y `hijo.exe`.
+  - Como protección, hay un máximo de 64 programas abiertos a la vez.
+
+Siguiente según el plan: programas de consola reales (la consola `cmd` de Wine y 7-Zip) y luego ventanas.
 
 ## Compilar y probar
 

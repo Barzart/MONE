@@ -104,6 +104,7 @@ typedef uint32_t ntstatus;
 #define NT_USER_MAX         0x7fffffff0000ULL  /* Primera dirección que no es del programa. */
 #define NT_ALLOC_GRANULARITY 0x10000ULL
 #define NT_MAX_THREADS       256       /* Hilos por programa. */
+#define NT_MAX_PROCESSES     64        /* Programas abiertos a la vez. */
 
 /* --- Objetos y handles --- */
 
@@ -217,6 +218,18 @@ void nt_yield(void);
 
 /* Arranca un programa .exe. Devuelve NULL si no se pudo. */
 struct process *nt_spawn(const char *name, const char *path, const void *data, size_t size);
+
+/* Lo que un programa elige para el hijo que crea (CreateProcess). Las
+ * cadenas son UTF-16 terminadas en 0; NULL = lo de siempre. */
+struct nt_spawn_opts {
+    const uint16_t *curdir, *cmdline, *title;
+    const uint16_t *env;        /* Bloque "A=b\0...\0\0". */
+    size_t env_bytes;
+    struct ntobj *std[3];       /* Entrada, salida y errores (NULL: la consola). */
+    bool suspended;             /* El hilo principal empieza detenido. */
+};
+struct process *nt_spawn_ex(const char *name, const char *path, const void *data, size_t size,
+                            const struct nt_spawn_opts *o);
 
 /* Falla de un programa de Windows: se le entrega como excepción (SEH).
  * false si no se pudo y hay que terminarlo. */

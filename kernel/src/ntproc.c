@@ -24,6 +24,7 @@
 #include "timer.h"
 #include "usercopy.h"
 #include "utf8.h"
+#include "vfs.h"
 #include "vmm.h"
 
 void *memcpy(void *dest, const void *src, size_t n);
@@ -346,18 +347,21 @@ static const char *const environment[] = {
     "windir=C:\\windows",
 };
 
-static uint64_t build_params(struct process *p, const char *path, uint64_t hin, uint64_t hout) {
+static uint64_t build_params(struct process *p, const char *path, const uint64_t std[3],
+                             const struct nt_spawn_opts *o) {
     struct params_builder b;
-    b.size = 64 * 1024;
+    /* Cabe todo: hasta 3 cadenas de 64 KiB (carpeta, línea de comandos y
+     * título), el resto y el entorno. */
+    b.size = 256 * 1024 + (o->env != NULL ? o->env_bytes : 0);
     b.user = uvm_alloc(p, b.size, PAGE_READWRITE);
     if (b.user == 0) return 0;
     b.buf = kzalloc(b.size);
     if (b.buf == NULL) return 0;
     b.pos = PP_SIZE;
     put32(b.buf + PP_FLAGS, 1);                /* PROCESS_PARAMS_FLAG_NORMALIZED */
-    put64(b.buf + PP_STDIN, hin);
-    put64(b.buf + PP_STDOUT, hout);
-    put64(b.buf + PP_STDERR, hout);
+    put64(b.buf + PP_STDIN, std[0]);
+    put64(b.buf + PP_STDOUT, std[1]);
+    put64(b.buf + PP_STDERR, std[2]);
 
     uint16_t image[300], dir[300], cmd[310];
     nt_mone_to_dos(path, image, 300);
@@ -372,11 +376,11 @@ static uint64_t build_params(struct process *p, const char *path, uint64_t hin, 
     memcpy(cmd + 1, image, n * 2);
     cmd[n + 1] = '"';
     cmd[n + 2] = 0;
-    params_string(&b, PP_CURDIR, dir, 260);
+    params_string(&b, PP_CURDIR, o->curdir != NULL ? o->curdir : dir, 260);
     params_string(&b, PP_DLL_PATH, NULL, 0);
     params_string(&b, PP_IMAGE_PATH, image, 0);
-    params_string(&b, PP_COMMAND_LINE, cmd, 0);
-    params_string(&b, PP_WINDOW_TITLE, image, 0);
+    params_string(&b, PP_COMMAND_LINE, o->cmdline != NULL ? o->cmdline : cmd, 0);
+    params_string(&b, PP_WINDOW_TITLE, o->title != NULL ? o->title : image, 0);
     uint16_t desktop[20];
     ascii_to_utf16("WinSta0\\Default", desktop, 20);
     params_string(&b, PP_DESKTOP, desktop, 0);
@@ -386,14 +390,20 @@ static uint64_t build_params(struct process *p, const char *path, uint64_t hin, 
     /* Variables de entorno: "NOMBRE=valor\0" ... "\0", en UTF-16. */
     b.pos = (b.pos + 15) & ~15ull;
     size_t env_start = b.pos;
-    for (size_t i = 0; i < sizeof(environment) / sizeof(environment[0]); i++) {
-        uint16_t tmp[128];
-        size_t len = ascii_to_utf16(environment[i], tmp, 128);
-        memcpy(b.buf + b.pos, tmp, (len + 1) * 2);
-        b.pos += (len + 1) * 2;
+    if (o->env != NULL && b.pos + o->env_bytes + 2 <= b.size) {
+        /* El del padre, tal cual (ya termina en dos ceros). */
+        memcpy(b.buf + b.pos, o->env, o->env_bytes);
+        b.pos += o->env_bytes;
+    } else {
+        for (size_t i = 0; i < sizeof(environment) / sizeof(environment[0]); i++) {
+            uint16_t tmp[128];
+            size_t len = ascii_to_utf16(environment[i], tmp, 128);
+            memcpy(b.buf + b.pos, tmp, (len + 1) * 2);
+            b.pos += (len + 1) * 2;
+        }
+        put16(b.buf + b.pos, 0);
+        b.pos += 2;
     }
-    put16(b.buf + b.pos, 0);
-    b.pos += 2;
     put64(b.buf + PP_ENVIRONMENT, b.user + env_start);
     put64(b.buf + PP_ENVIRONMENT_SIZE, b.pos - env_start);
     put32(b.buf + PP_MAX_LENGTH, (uint32_t)b.pos);
@@ -501,6 +511,12 @@ static uint64_t stack_size_for(struct process *p, uint64_t requested) {
 }
 
 struct process *nt_spawn(const char *name, const char *path, const void *data, size_t size) {
+    static const struct nt_spawn_opts defaults;
+    return nt_spawn_ex(name, path, data, size, &defaults);
+}
+
+struct process *nt_spawn_ex(const char *name, const char *path, const void *data, size_t size,
+                            const struct nt_spawn_opts *o) {
     if (!usd_init()) return NULL;
     struct process *p = process_create(name);
     if (p == NULL) return NULL;
@@ -566,19 +582,23 @@ struct process *nt_spawn(const char *name, const char *path, const void *data, s
     if (stack == 0) return fail(p, "falta memoria para la pila");
     uint64_t stack_top = stack + stack_size;
 
-    /* Consola: la misma para entrada y salida de todos los programas. */
-    struct nt_file *in = nt_console_open(true), *out = nt_console_open(false);
-    uint64_t hin = 0, hout = 0;
-    if (in == NULL || out == NULL || nt_handle_new(p, &in->obj, &hin) != STATUS_SUCCESS
-        || nt_handle_new(p, &out->obj, &hout) != STATUS_SUCCESS) {
-        if (in != NULL) ntobj_unref(&in->obj);
-        if (out != NULL) ntobj_unref(&out->obj);
-        return fail(p, "falta memoria");
+    /* Entrada, salida y errores: las que eligió el padre, o la consola (la
+     * misma para todos los programas). */
+    uint64_t std[3] = { 0, 0, 0 };
+    for (int i = 0; i < 3; i++) {
+        struct ntobj *obj = o->std[i];
+        struct nt_file *con = NULL;
+        if (obj == NULL) {
+            con = nt_console_open(i == 0);
+            if (con == NULL) return fail(p, "falta memoria");
+            obj = &con->obj;
+        }
+        ntstatus hs = nt_handle_new(p, obj, &std[i]);
+        if (con != NULL) ntobj_unref(&con->obj);
+        if (hs != STATUS_SUCCESS) return fail(p, "falta memoria");
     }
-    ntobj_unref(&in->obj);
-    ntobj_unref(&out->obj);
 
-    uint64_t params = build_params(p, path, hin, hout);
+    uint64_t params = build_params(p, path, std, o);
     uint64_t peb = uvm_alloc(p, PEB_BLOCK, PAGE_READWRITE);
     uint64_t teb = uvm_alloc(p, TEB_BLOCK, PAGE_READWRITE);
     uint64_t apiset = map_apiset(p);
@@ -640,6 +660,7 @@ struct process *nt_spawn(const char *name, const char *path, const void *data, s
     if (ok) {
         uint64_t tid = (uint64_t)p->thread->id;
         uvm_write(p, teb + TEB_CLIENT_ID + 8, &tid, 8);
+        if (o->suspended) p->thread->suspend_count = 1; /* Se detiene antes de entrar al programa. */
     }
     if (flags & 0x200) __asm__ volatile ("sti");
     return ok ? p : NULL;
@@ -651,7 +672,16 @@ struct process *nt_spawn(const char *name, const char *path, const void *data, s
 ntstatus nt_NtTerminateProcess(struct interrupt_frame *f, const uint64_t *a) {
     (void)f;
     struct process *p = process_current();
-    if (a[0] != 0 && nt_handle_get(p, a[0], NT_PROCESS) != p->self) return STATUS_ACCESS_DENIED;
+    if (a[0] != 0) {
+        struct nt_process_obj *po = (struct nt_process_obj *)nt_handle_get(p, a[0], NT_PROCESS);
+        if (po == NULL) return STATUS_INVALID_HANDLE;
+        if (po->p != p) {
+            /* Otro programa (por ejemplo, un hijo): sus hilos terminan solos. */
+            if (po->p->state == PROCESS_EXITED) return STATUS_PROCESS_IS_TERMINATING;
+            process_kill(po->p, (int)(uint32_t)a[1]);
+            return STATUS_SUCCESS;
+        }
+    }
     if (!p->terminating) {
         p->terminating = true;
         p->exit_code = (int)(uint32_t)a[1];
@@ -755,7 +785,7 @@ static struct nt_thread *thread_obj(uint64_t handle);
 static ntstatus suspend_resume(const uint64_t *a, bool suspend) {
     struct nt_thread *nt = thread_obj(a[0]);
     if (nt == NULL) return STATUS_INVALID_HANDLE;
-    if (nt->process != process_current()) return STATUS_ACCESS_DENIED;
+    /* Tener el handle basta: así el padre arranca el hilo de un hijo. */
     if (nt->exited || nt->thread == NULL) return STATUS_THREAD_IS_TERMINATING;
     struct thread *t = nt->thread;
     uint32_t prev = t->suspend_count;
@@ -1055,7 +1085,7 @@ ntstatus nt_NtQueryInformationProcess(struct interrupt_frame *f, const uint64_t 
     uint32_t cls = (uint32_t)a[1];
     switch (cls) {
     case 0: /* ProcessBasicInformation */
-        put32(b, p->state == PROCESS_EXITED ? p->nt_exit_status : STATUS_PENDING);
+        put32(b, p->state == PROCESS_EXITED ? (uint32_t)p->exit_code : STATUS_PENDING);
         put64(b + 0x08, p->peb);
         put64(b + 0x10, 1);
         put32(b + 0x18, 8);
@@ -1218,5 +1248,216 @@ ntstatus nt_NtGetNextThread(struct interrupt_frame *f, const uint64_t *a) {
     if (found == NULL) return st;
     st = nt_return_handle(p, found, a[5]);
     ntobj_unref(found);
+    return st;
+}
+
+/* --- Crear otro programa (CreateProcess) --- */
+
+#define CHILD_STRING_MAX 32768  /* Caracteres de la línea de comandos y demás. */
+#define CHILD_ENV_MAX    (64 * 1024)
+
+/* Copia un UNICODE_STRING del bloque de parámetros del padre (terminado en 0). */
+static uint16_t *read_param_string(uint64_t field, uint64_t base, bool normalized) {
+    uint16_t len;
+    uint64_t buf;
+    if (!copy_from_user(&len, field, 2) || !get_user64(field + 8, &buf) || buf == 0) return NULL;
+    if (!normalized) buf += base;
+    size_t n = len / 2;
+    if (n > CHILD_STRING_MAX) n = CHILD_STRING_MAX;
+    uint16_t *s = kmalloc((n + 1) * 2);
+    if (s == NULL) return NULL;
+    if (!copy_from_user(s, buf, n * 2)) {
+        kfree(s);
+        return NULL;
+    }
+    s[n] = 0;
+    return s;
+}
+
+/* Copia el bloque de variables de entorno del padre y se asegura de que
+ * termine en dos ceros. */
+static uint16_t *read_param_env(uint64_t pp, uint64_t base, bool normalized, size_t *bytes) {
+    uint64_t env, size;
+    if (!get_user64(pp + PP_ENVIRONMENT, &env) || env == 0) return NULL;
+    if (!normalized && env < base) env += base;
+    if (!get_user64(pp + PP_ENVIRONMENT_SIZE, &size) || size == 0 || size > CHILD_ENV_MAX) size = CHILD_ENV_MAX;
+    size &= ~1ull;
+    uint16_t *e = kmalloc(size + 4);
+    if (e == NULL) return NULL;
+    /* Se lee de a poco: el bloque puede terminar antes del final de la memoria. */
+    size_t got = 0;
+    while (got < size) {
+        size_t chunk = size - got < 512 ? size - got : 512;
+        if (!copy_from_user((uint8_t *)e + got, env + got, chunk)) break;
+        got += chunk;
+    }
+    size_t n = got / 2, end = 0;
+    for (size_t i = 0; i + 1 < n; i++) {
+        if (e[i] == 0 && e[i + 1] == 0) {
+            end = i + 2;
+            break;
+        }
+    }
+    if (end == 0) {
+        e[n] = 0;
+        e[n + 1] = 0;
+        end = n + 2;
+    }
+    *bytes = end * 2;
+    return e;
+}
+
+/* NtCreateUserProcess(*process, *thread, process_access, thread_access,
+ *     process_attr, thread_attr, process_flags, thread_flags, params,
+ *     create_info, attr_list) */
+ntstatus nt_NtCreateUserProcess(struct interrupt_frame *f, const uint64_t *a) {
+    (void)f;
+    struct process *parent = process_current();
+    uint64_t list = a[10], pp = a[8];
+    if (list == 0 || pp == 0) return STATUS_INVALID_PARAMETER;
+    /* Un programa no puede llenar la PC de procesos (por ejemplo, un hijo
+     * que abre otro hijo sin fin). */
+    int running = 0;
+    for (struct process *q = process_list(); q != NULL; q = q->next) {
+        if (q->state != PROCESS_EXITED) running++;
+    }
+    if (running >= NT_MAX_PROCESSES) return STATUS_INSUFFICIENT_RESOURCES;
+
+    /* Atributos: el nombre del programa (entrada) y dónde devolver su id e
+     * información (salida). */
+    uint64_t total, client_id_out = 0, client_id_size = 0, image_info_out = 0, image_info_size = 0;
+    char *nt_name = kzalloc(1024);
+    char *path = kzalloc(256);
+    uint16_t *wname = kzalloc(520 + 2);
+    struct nt_spawn_opts o;
+    memset(&o, 0, sizeof(o));
+    uint16_t *strs[3] = { NULL, NULL, NULL };
+    uint16_t *env = NULL;
+    void *data = NULL;
+    size_t size = 0;
+    struct process *child = NULL;
+    ntstatus st = STATUS_SUCCESS;
+    if (nt_name == NULL || path == NULL || wname == NULL) {
+        st = STATUS_NO_MEMORY;
+        goto out;
+    }
+    if (!get_user64(list, &total)) {
+        st = STATUS_ACCESS_VIOLATION;
+        goto out;
+    }
+    uint64_t count = total >= 8 ? (total - 8) / 32 : 0;
+    if (count > 16) count = 16;
+    bool have_name = false;
+    for (uint64_t i = 0; i < count; i++) {
+        uint64_t e[4]; /* Attribute, Size, ValuePtr, ReturnLength */
+        if (!copy_from_user(e, list + 8 + i * 32, sizeof(e))) {
+            st = STATUS_ACCESS_VIOLATION;
+            goto out;
+        }
+        if (e[0] == 0x20005) {        /* PS_ATTRIBUTE_IMAGE_NAME */
+            size_t n = e[1] > 520 ? 520 : e[1] & ~1ull;
+            if (!copy_from_user(wname, e[2], n)) {
+                st = STATUS_ACCESS_VIOLATION;
+                goto out;
+            }
+            wname[n / 2] = 0;
+            utf16_to_utf8(wname, n / 2, nt_name, 1024);
+            have_name = true;
+        } else if (e[0] == 0x10003) { /* PS_ATTRIBUTE_CLIENT_ID */
+            client_id_out = e[2];
+            client_id_size = e[1];
+        } else if (e[0] == 6) {       /* PS_ATTRIBUTE_IMAGE_INFO */
+            image_info_out = e[2];
+            image_info_size = e[1];
+        }
+    }
+    if (!have_name) {
+        st = STATUS_INVALID_PARAMETER;
+        goto out;
+    }
+
+    /* El archivo del programa. */
+    if (nt_path_to_mone(nt_name, path, 256) != NT_PATH_FILE) {
+        st = STATUS_OBJECT_PATH_NOT_FOUND;
+        goto out;
+    }
+    struct vfs_entry ve;
+    if (!vfs_stat(path, &ve) || ve.is_dir) {
+        st = STATUS_OBJECT_NAME_NOT_FOUND;
+        goto out;
+    }
+    if (!vfs_read_all(path, &data, &size)) {
+        st = STATUS_NO_MEMORY;
+        goto out;
+    }
+    if (!pe_is_pe(data, size)) {
+        st = STATUS_INVALID_IMAGE_NOT_MZ; /* kernelbase prueba entonces .bat o .com. */
+        goto out;
+    }
+
+    /* Parámetros que eligió el padre. */
+    uint32_t pflags = 0;
+    if (!get_user32(pp + PP_FLAGS, &pflags)) {
+        st = STATUS_ACCESS_VIOLATION;
+        goto out;
+    }
+    bool normalized = (pflags & 1) != 0;
+    o.curdir = strs[0] = read_param_string(pp + PP_CURDIR, pp, normalized);
+    o.cmdline = strs[1] = read_param_string(pp + PP_COMMAND_LINE, pp, normalized);
+    o.title = strs[2] = read_param_string(pp + PP_WINDOW_TITLE, pp, normalized);
+    o.env = env = read_param_env(pp, pp, normalized, &o.env_bytes);
+    for (int i = 0; i < 3; i++) {
+        uint64_t h = 0;
+        get_user64(pp + PP_STDIN + i * 8, &h);
+        struct ntobj *obj = h != 0 ? nt_handle_get(parent, h, NT_FILE) : NULL;
+        o.std[i] = obj;
+    }
+    o.suspended = ((uint32_t)a[7] & 1) != 0; /* THREAD_CREATE_FLAGS_CREATE_SUSPENDED */
+
+    /* Nombre del proceso: el del archivo sin carpeta ni extensión. */
+    const char *b = path;
+    for (const char *c = path; *c != '\0'; c++) {
+        if (*c == '/') b = c + 1;
+    }
+    char pname[32];
+    size_t n = 0;
+    for (; b[n] != '\0' && b[n] != '.' && n + 1 < sizeof(pname); n++) pname[n] = b[n];
+    pname[n] = '\0';
+
+    /* El hijo se crea en su propio espacio; el padre sigue en el suyo. */
+    child = nt_spawn_ex(pname, path, data, size, &o);
+    if (child == NULL) {
+        st = STATUS_INVALID_IMAGE_FORMAT;
+        goto out;
+    }
+    struct ntobj *thread_obj_child = nt_thread_object(child->thread);
+    uint64_t hproc = 0, hthread = 0;
+    st = nt_handle_new(parent, child->self, &hproc);
+    if (st == STATUS_SUCCESS && thread_obj_child != NULL) st = nt_handle_new(parent, thread_obj_child, &hthread);
+    else if (st == STATUS_SUCCESS) st = STATUS_NO_MEMORY;
+    if (st != STATUS_SUCCESS || !put_user64(a[0], hproc) || !put_user64(a[1], hthread)) {
+        /* El hijo no llega a correr: se le pide terminar antes de empezar. */
+        if (hproc != 0) nt_handle_close(parent, hproc);
+        if (hthread != 0) nt_handle_close(parent, hthread);
+        child->thread->kill_pending = true;
+        child->thread->kill_code = -1;
+        thread_wake(child->thread);
+        if (st == STATUS_SUCCESS) st = STATUS_ACCESS_VIOLATION;
+        goto out;
+    }
+    if (client_id_out != 0) {
+        uint64_t cid[2] = { (uint64_t)child->pid, (uint64_t)child->thread->id };
+        copy_to_user(client_id_out, cid, client_id_size < 16 ? client_id_size : 16);
+    }
+    if (image_info_out != 0) {
+        copy_to_user(image_info_out, child->image_info, image_info_size < 0x40 ? image_info_size : 0x40);
+    }
+out:
+    for (int i = 0; i < 3; i++) kfree(strs[i]);
+    kfree(env);
+    kfree(data);
+    kfree(nt_name);
+    kfree(path);
+    kfree(wname);
     return st;
 }
