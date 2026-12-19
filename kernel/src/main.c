@@ -23,6 +23,7 @@
 #include "keyboard.h"
 #include "pci.h"
 #include "pmm.h"
+#include "random.h"
 #include "process.h"
 #include "programs.h"
 #include "sched.h"
@@ -206,6 +207,7 @@ void kmain(void) {
     syscall_init();
     timer_init();
     keyboard_init();
+    random_init();
     cpu_enable_interrupts();
 
     uint64_t start = timer_ticks();

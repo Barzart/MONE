@@ -98,7 +98,8 @@ static void cmd_help(void) {
             "  ejecutar <programa> pone en marcha un programa (sin esperar)\n"
             "  esperar <programa>  lo pone en marcha y espera a que termine\n"
             "                      (nombre incluido, o ruta en el disco: /programas/saludo.elf;\n"
-            "                       tambien programas de Windows: esperar hola.exe)\n"
+            "                       tambien programas de Windows, con argumentos:\n"
+            "                       esperar cmd.exe /c dir)\n"
             "  dir [ruta]          lista una carpeta del disco\n"
             "  leer <archivo>      muestra un archivo de texto\n"
             "  escribir <archivo> <texto>   crea o reemplaza un archivo de texto\n"
@@ -137,7 +138,29 @@ static bool has_char(const char *s, char c) {
 
 /* Programa incluido en el kernel, o archivo ELF del disco. Un nombre sin "/"
  * se busca primero entre los incluidos y luego en /programas/<nombre>.elf. */
-static struct process *start(const char *name) {
+/* Un programa .exe que no está en /programas se busca en /sistema (ahí están
+ * cmd.exe y los demás programas del sistema). */
+static bool find_exe(const char *name, char *path, size_t size, void **data, size_t *len) {
+    static const char *const folders[] = { "/programas/", "/sistema/" };
+    for (size_t f = 0; f < 2; f++) {
+        size_t n = 0;
+        for (const char *c = folders[f]; *c != '\0' && n + 1 < size; c++) path[n++] = *c;
+        for (const char *c = name; *c != '\0' && n + 1 < size; c++) path[n++] = *c;
+        path[n] = '\0';
+        if (vfs_read_all(path, data, len)) return true;
+    }
+    return false;
+}
+
+static struct process *start(const char *line) {
+    /* "programa argumentos...": los argumentos son para programas de Windows. */
+    char name[128];
+    size_t nlen = 0;
+    while (*line == ' ') line++;
+    while (*line != '\0' && *line != ' ' && nlen + 1 < sizeof(name)) name[nlen++] = *line++;
+    name[nlen] = '\0';
+    while (*line == ' ') line++;
+    const char *args = line;
     if (name[0] == '\0') {
         kprintf("Falta el nombre del programa.\n");
         return NULL;
@@ -165,7 +188,11 @@ static struct process *start(const char *name) {
 
     void *data;
     size_t size;
-    if (!vfs_read_all(path, &data, &size)) {
+    bool found = vfs_read_all(path, &data, &size);
+    if (!found && !has_char(name, '/') && has_char(name, '.')) {
+        found = find_exe(name, path, sizeof(path), &data, &size);
+    }
+    if (!found) {
         kprintf("No existe el programa '%s'. Escribe 'programas' o 'dir /programas'.\n", name);
         return NULL;
     }
@@ -180,7 +207,8 @@ static struct process *start(const char *name) {
         pname[n] = base[n];
     }
     pname[n] = '\0';
-    struct process *p = pe_is_pe(data, size) ? nt_spawn(pname, path, data, size)
+    struct nt_spawn_opts opts = { .args = args };
+    struct process *p = pe_is_pe(data, size) ? nt_spawn_ex(pname, path, data, size, &opts)
                                              : process_spawn(pname, data, size);
     kfree(data);
     return p;

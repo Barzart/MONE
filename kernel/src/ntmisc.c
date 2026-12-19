@@ -14,6 +14,7 @@
 #include "pe.h"
 #include "pmm.h"
 #include "process.h"
+#include "random.h"
 #include "sched.h"
 #include "timer.h"
 #include "usercopy.h"
@@ -91,6 +92,18 @@ ntstatus nt_NtQuerySystemInformation(struct interrupt_frame *f, const uint64_t *
         put64(b + 0x00, now - timer_ticks() * (10000000 / TIMER_HZ)); /* BootTime */
         put64(b + 0x08, now);
         return put_info(a[1], a[2], a[3], b, 0x30);
+    }
+    case 23: { /* SystemInterruptInformation: Wine (cryptbase) lo usa como fuente
+                * de números aleatorios, así que se llena con el generador del kernel. */
+        uint32_t len = (uint32_t)a[2];
+        if (len == 0 || len > 0x1000) return STATUS_INFO_LENGTH_MISMATCH;
+        uint8_t *rnd = kmalloc(len);
+        if (rnd == NULL) return STATUS_NO_MEMORY;
+        random_bytes(rnd, len);
+        ntstatus st = put_info(a[1], a[2], a[3], rnd, len);
+        memset(rnd, 0, len);
+        kfree(rnd);
+        return st;
     }
     case 0x25: /* SystemRegistryQuotaInformation */
         return put_info(a[1], a[2], a[3], b, 0xc);
@@ -397,6 +410,18 @@ ntstatus nt_NtOpenThreadTokenEx(struct interrupt_frame *f, const uint64_t *a) {
     (void)f;
     (void)a;
     return STATUS_NO_TOKEN;
+}
+
+/* NtAdjustPrivilegesToken(token, disable_all, new_state, length, prev_state, *ret_len):
+ * MONE todavía no da privilegios especiales (crear enlaces, apagar, depurar...)
+ * a ningún programa. Se responde como Windows a un usuario sin ellos: "no se
+ * asignaron todos", sin cambiar nada. */
+ntstatus nt_NtAdjustPrivilegesToken(struct interrupt_frame *f, const uint64_t *a) {
+    (void)f;
+    uint32_t len = (uint32_t)a[3];
+    if (a[4] != 0 && len >= 4 && !put_user32(a[4], 0)) return STATUS_ACCESS_VIOLATION;
+    if (a[5] != 0 && !put_user32(a[5], 4)) return STATUS_ACCESS_VIOLATION;
+    return STATUS_NOT_ALL_ASSIGNED;
 }
 
 /* SID del usuario: S-1-5-21-0-0-0-1000. */

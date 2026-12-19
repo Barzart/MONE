@@ -85,7 +85,9 @@ ntstatus nt_map_section(struct process *p, struct nt_section *s, uint64_t *base,
 
 /* Escribe un UNICODE_STRING seguido de su texto en un búfer del programa
  * (formato de MemoryMappedFilenameInformation, ObjectNameInformation...). */
-ntstatus nt_put_unicode_result(const uint16_t *text, uint64_t buf, uint64_t len, uint64_t ret_len);
+/* ret_len64: el largo devuelto es SIZE_T (8 bytes); si no, ULONG (4). */
+ntstatus nt_put_unicode_result(const uint16_t *text, uint64_t buf, uint64_t len, uint64_t ret_len,
+                               bool ret_len64);
 
 /* Archivo de la caché del sistema (DLL, tablas de idioma): se lee una sola
  * vez y se comparte. false si no existe. */

@@ -216,11 +216,15 @@ void nt_set_iosb(uint64_t iosb, ntstatus status, uint64_t info) {
     put_user64(iosb + 8, info);
 }
 
-ntstatus nt_put_unicode_result(const uint16_t *text, uint64_t buf, uint64_t len, uint64_t ret_len) {
+ntstatus nt_put_unicode_result(const uint16_t *text, uint64_t buf, uint64_t len, uint64_t ret_len,
+                               bool ret_len64) {
     size_t n = 0;
     while (text[n] != 0) n++;
     uint64_t need = 16 + (n + 1) * 2;
-    if (ret_len != 0) put_user64(ret_len, need);
+    if (!ret_len64) len = (uint32_t)len; /* ULONG: los bits altos pueden traer basura. */
+    if (ret_len != 0) {
+        if (ret_len64) put_user64(ret_len, need); else put_user32(ret_len, (uint32_t)need);
+    }
     if (len < need) return len < 16 ? STATUS_INFO_LENGTH_MISMATCH : STATUS_BUFFER_OVERFLOW;
     uint16_t lens[4] = { (uint16_t)(n * 2), (uint16_t)((n + 1) * 2), 0, 0 };
     if (!copy_to_user(buf, lens, 8) || !put_user64(buf + 8, buf + 16)

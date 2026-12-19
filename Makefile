@@ -40,7 +40,16 @@ DISK_ONLY_PROGS := saludo archivos
 # como cualquier programa de Windows.
 WINE_VERSION := 11.0
 WINE_DIR := $(BUILD)/wine
-WINE_DLLS := ntdll kernelbase kernel32 msvcrt ucrtbase apisetschema advapi32 sechost
+WINE_DLLS := ntdll kernelbase kernel32 msvcrt ucrtbase apisetschema advapi32 sechost cryptbase
+WINE_PROGS := cmd
+# DLL mínimas propias de MONE (user/sistema/) para los programas de consola,
+# hasta que haya gráficos y se usen las completas de Wine.
+MONE_DLLS := user32 shell32 oleaut32
+MONE_DLL_FILES := $(patsubst %,$(BUILD)/sistema/%.dll,$(MONE_DLLS))
+# 7-Zip de consola (7za.exe): un programa real de Windows para probar MONE.
+SEVENZIP_VERSION := 26.00
+SEVENZIP_DIR := $(BUILD)/7zip
+SEVENZIP_STAMP := $(SEVENZIP_DIR)/VERSION
 WINE_NLS := locale l_intl sortdefault c_437 c_850 c_1252 c_20127 normnfc normnfd normnfkc normnfkd normidna
 WINE_STAMP := $(WINE_DIR)/VERSION
 WIN_EXES := hola vuelve flotante falta holamundo hilos registro hijo padre
@@ -50,12 +59,15 @@ WIN_EXE_FILES := $(patsubst %,$(BUILD)/win/%.exe,$(WIN_EXES))
 DISK_FILES := docs/leeme-disco.txt=/leeme.txt \
     $(foreach p,$(USER_PROGS) $(DISK_ONLY_PROGS),$(BUILD)/user/$(p).elf=/programas/$(p).elf) \
     $(foreach d,$(WINE_DLLS),$(WINE_DIR)/$(d).dll=/sistema/$(d).dll) \
+    $(foreach p,$(WINE_PROGS),$(WINE_DIR)/$(p).exe=/sistema/$(p).exe) \
+    $(foreach d,$(MONE_DLLS),$(BUILD)/sistema/$(d).dll=/sistema/$(d).dll) \
     $(foreach n,$(WINE_NLS),$(WINE_DIR)/nls/$(n).nls=/sistema/nls/$(n).nls) \
+    $(SEVENZIP_DIR)/7za.exe=/programas/7za.exe $(SEVENZIP_DIR)/7za-licencia.txt=/programas/7za-licencia.txt \
     $(foreach e,$(WIN_EXES),$(BUILD)/win/$(e).exe=/programas/$(e).exe) \
     docs/plan.md="/documentos/plan de MONE.md"
 DISK_DEPS := docs/leeme-disco.txt docs/plan.md scripts/make-disk.py \
     $(patsubst %,$(BUILD)/user/%.elf,$(USER_PROGS) $(DISK_ONLY_PROGS)) \
-    $(WINE_STAMP) $(WIN_EXE_FILES)
+    $(WINE_STAMP) $(WIN_EXE_FILES) $(MONE_DLL_FILES) $(SEVENZIP_STAMP)
 USER_CFLAGS := \
     --target=x86_64-unknown-elf -std=c17 -O2 -Wall -Wextra \
     -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -fno-pie \
@@ -72,7 +84,7 @@ OBJS := $(patsubst %.c,$(BUILD)/obj/%.o,$(SRCS)) $(patsubst %.S,$(BUILD)/obj/%.o
         $(BUILD)/obj/programs-data.o
 
 .SECONDARY:
-.PHONY: all deps disks wine run-bios run-uefi test clean
+.PHONY: all deps disks wine 7zip run-bios run-uefi test clean
 
 all: $(ISO)
 
@@ -100,6 +112,17 @@ $(WINE_STAMP): scripts/build-wine.sh
 	./scripts/build-wine.sh $(WINE_VERSION) $(WINE_DIR)
 
 wine: $(WINE_STAMP)
+
+$(SEVENZIP_STAMP): scripts/get-7zip.sh
+	./scripts/get-7zip.sh $(SEVENZIP_VERSION) $(SEVENZIP_DIR)
+
+7zip: $(SEVENZIP_STAMP)
+
+# Las DLL propias se enlazan sin biblioteca de C, solo con kernel32.
+$(BUILD)/sistema/%.dll: user/sistema/%.c user/sistema/%.def
+	@mkdir -p $(dir $@)
+	$(WIN_CC) -O2 -Wall -Wextra -shared -nostdlib -e DllMain $< user/sistema/$*.def -lkernel32 -o $@
+	x86_64-w64-mingw32-strip $@
 
 # Los .exe se enlazan con las bibliotecas de importación de MinGW: así son
 # iguales a los que se harían para Windows. hola, vuelve y flotante no usan

@@ -30,6 +30,7 @@ struct process {
     uint64_t gs_base;    /* Programas de Windows: dirección del TEB (gs:0). */
     enum process_state state;
     int exit_code;
+    uint32_t cookie;            /* ProcessCookie (aleatorio, 0 = sin elegir). */
     struct thread *thread;
     struct vfs_file *files[PROCESS_MAX_FILES]; /* Archivos abiertos. */
     /* Programas de Windows (ver nt.h). */

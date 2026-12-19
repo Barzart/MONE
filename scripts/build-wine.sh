@@ -1,6 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Compila con MinGW las DLL de Wine que usa MONE (ntdll, kernel32...) y copia
+# Compila con MinGW las DLL de Wine que usa MONE (ntdll, kernel32...) y sus
+# programas de consola (cmd.exe), y copia
 # las tablas de idioma (NLS). Solo se compila la parte de Windows (PE) de
 # Wine: la parte de Linux no hace falta, porque en MONE su trabajo lo hace el
 # kernel.
@@ -16,7 +17,8 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 src="${WINE_SRC:-$here/build/wine-src/src}"
 obj="${WINE_OBJ:-$here/build/wine-src/obj}"
 
-dlls="ntdll kernelbase kernel32 msvcrt ucrtbase apisetschema advapi32 sechost"
+dlls="ntdll kernelbase kernel32 msvcrt ucrtbase apisetschema advapi32 sechost cryptbase"
+programs="cmd"
 nls="locale l_intl sortdefault c_437 c_850 c_1252 c_20127 normnfc normnfd normnfkc normnfkd normidna"
 
 # Commit exacto de cada versión: si alguien moviera la etiqueta en el
@@ -51,11 +53,17 @@ targets=""
 for d in $dlls; do
     targets="$targets dlls/$d/x86_64-windows/$d.dll"
 done
+for p in $programs; do
+    targets="$targets programs/$p/x86_64-windows/$p.exe"
+done
 make -C "$obj" -j"$(nproc)" $targets
 
 mkdir -p "$out/nls"
 for d in $dlls; do
     x86_64-w64-mingw32-strip -o "$out/$d.dll" "$obj/dlls/$d/x86_64-windows/$d.dll"
+done
+for p in $programs; do
+    x86_64-w64-mingw32-strip -o "$out/$p.exe" "$obj/programs/$p/x86_64-windows/$p.exe"
 done
 for n in $nls; do
     cp "$src/nls/$n.nls" "$out/nls/"

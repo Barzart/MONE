@@ -15,7 +15,8 @@
 #   6. con disco: corren programas de Windows (.exe) con las DLL de Wine
 #      (kernel32, msvcrt, advapi32), incluido un "hola mundo" con printf y
 #      archivos, un programa con varios hilos, otro que usa el registro y
-#      otro que abre programas hijos (CreateProcess).
+#      otro que abre programas hijos (CreateProcess), y programas reales de
+#      consola: cmd.exe de Wine y 7-Zip (comprimir y extraer).
 # Uso: scripts/test-boot.sh <ruta-iso> <ruta-ovmf>
 set -u
 
@@ -41,13 +42,31 @@ esperar() {
     return 1
 }
 
+esperar_n() {
+    # esperar_n <archivo> <texto> <n>: como esperar, hasta que el texto salga n veces.
+    i=0
+    while [ "$i" -lt "$TIMEOUT" ]; do
+        if [ "$(grep -c "$2" "$1" 2>/dev/null)" -ge "$3" ]; then
+            return 0
+        fi
+        if grep -q "PANICO" "$1" 2>/dev/null; then
+            return 1
+        fi
+        sleep 1
+        i=$((i + 1))
+    done
+    return 1
+}
+
 teclear() {
     # teclear <socket> <texto>: escribe el texto y pulsa Intro, con la
     # distribución latinoamericana, a través del monitor de QEMU.
     python3 - "$1" "$2" <<'PY'
 import socket, sys, time
 teclas = {" ": "spc", "/": "shift-7", ".": "dot", "ñ": "semicolon", "@": "alt_r-q",
-          "-": "slash", "_": "shift-slash", '"': "shift-2", ",": "comma", ":": "shift-dot"}
+          "-": "slash", "_": "shift-slash", '"': "shift-2", ",": "comma", ":": "shift-dot",
+          "\\": "alt_r-minus", ">": "shift-less", "<": "less", "%": "shift-5", "|": "grave_accent",
+          "=": "shift-0", "(": "shift-8", ")": "shift-9", "&": "shift-6", "*": "shift-bracket_right"}
 acentos = {"á": "a", "é": "e", "í": "i", "ó": "o", "ú": "u"}
 s = socket.socket(socket.AF_UNIX)
 s.connect(sys.argv[1])
@@ -164,6 +183,21 @@ probar() {
         teclear "$sock" "esperar padre.exe"
         esperar "$log" "Procesos: todo correcto" || resultado="FALLO (un programa no pudo abrir otros)"
         esperar "$log" "(padre) termino con codigo 0" || resultado="FALLO (padre.exe)"
+    fi
+    if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
+        teclear "$sock" "esperar cmd.exe /c ver"
+        esperar "$log" "Microsoft Windows 10.0.19045" || resultado="FALLO (cmd.exe de Wine)"
+        esperar "$log" "(cmd) termino con codigo 0" || resultado="FALLO (cmd.exe no termino bien)"
+    fi
+    if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
+        # 7-Zip real, lanzado por cmd (busca 7za en PATH): comprime una
+        # carpeta, la extrae en otra y se compara el archivo extraído.
+        teclear "$sock" 'esperar cmd.exe /c 7za a -bd C:\prueba.7z C:\documentos && 7za x -bd -y -oC:\sale C:\prueba.7z'
+        esperar "$log" "Everything is Ok" || resultado="FALLO (7-Zip no comprimio)"
+        esperar "$log" "Extracting archive: C:" || resultado="FALLO (7-Zip no extrajo)"
+        esperar_n "$log" "(cmd) termino con codigo 0" 2 || resultado="FALLO (7-Zip termino con error)"
+        teclear "$sock" "suma \"/sale/documentos/plan de MONE.md\""
+        esperar "$log" "CRC32 $SUMA_PLAN" || resultado="FALLO (7-Zip extrajo un archivo distinto)"
     fi
     if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
         teclear "$sock" "esperar archivos"

@@ -65,6 +65,8 @@ struct vfs_file *vfs_open(const char *path, int flags, int *err);
 int64_t vfs_read(struct vfs_file *f, void *buf, uint64_t len);
 int64_t vfs_write(struct vfs_file *f, const void *buf, uint64_t len);
 int64_t vfs_seek(struct vfs_file *f, int64_t offset, int whence); /* 0 inicio, 1 actual, 2 final */
+/* Cambia el tamaño del archivo (recorta o alarga con ceros). 0 o un error. */
+int vfs_truncate(struct vfs_file *f, uint64_t size);
 uint64_t vfs_size(struct vfs_file *f);
 void vfs_close(struct vfs_file *f);
 

@@ -1,4 +1,5 @@
 /* Llamadas de ntdll que atiende el kernel de MONE (una por línea). */
+NT_IMPL(NtAdjustPrivilegesToken)
 NT_IMPL(NtAlertThreadByThreadId)
 NT_IMPL(NtAllocateLocallyUniqueId)
 NT_IMPL(NtAllocateUuids)

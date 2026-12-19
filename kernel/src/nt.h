@@ -53,6 +53,7 @@ typedef uint32_t ntstatus;
 #define STATUS_SEMAPHORE_LIMIT_EXCEEDED 0xc0000047u
 #define STATUS_INVALID_PAGE_PROTECTION  0xc0000045u
 #define STATUS_DELETE_PENDING           0xc0000056u
+#define STATUS_NOT_ALL_ASSIGNED         0x00000106u
 #define STATUS_DISK_FULL                0xc000007fu
 #define STATUS_INVALID_IMAGE_FORMAT     0xc000007bu
 #define STATUS_MEMORY_NOT_ALLOCATED     0xc00000a0u
@@ -227,6 +228,7 @@ struct nt_spawn_opts {
     size_t env_bytes;
     struct ntobj *std[3];       /* Entrada, salida y errores (NULL: la consola). */
     bool suspended;             /* El hilo principal empieza detenido. */
+    const char *args;           /* Sin cmdline: argumentos (UTF-8) tras el programa. */
 };
 struct process *nt_spawn_ex(const char *name, const char *path, const void *data, size_t size,
                             const struct nt_spawn_opts *o);
