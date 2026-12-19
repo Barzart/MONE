@@ -35,26 +35,37 @@ El plan completo (arquitectura, etapas, herramientas, licencia y comparación co
 
 - **Hito 2: primer .exe de Windows.**
   - Cargador de programas de Windows (formato PE de 64 bits, `.exe` y `.dll`): secciones, reubicaciones, importaciones por nombre y por número, y funciones reenviadas entre DLL.
-  - `ntdll.dll` y `kernel32.dll` propias de MONE (mínimas), en `/sistema/` del disco.
+  - `ntdll.dll` y `kernel32.dll` propias de MONE (mínimas), en `/sistema/` del disco. En la etapa 6 se cambiaron por las de Wine.
   - Bloque del hilo (TEB) y del proceso (PEB) en `gs`, como esperan los programas de Windows.
   - Registros SSE guardados en cada cambio de programa.
   - `hola.exe`, compilado con MinGW igual que un programa para Windows, escribe en la consola de MONE: `esperar hola.exe`.
   - Si un programa usa una función que MONE todavía no tiene, lo dice con su nombre en lugar de fallar.
 
-Siguiente según el plan: integrar Wine (sus DLL de Win32 sobre el ntdll de MONE).
+- **Etapa 6, parte 1: programas de Windows con las DLL de Wine.**
+  - MONE usa las DLL de Windows del proyecto Wine 11.0 (`ntdll`, `kernelbase`, `kernel32`, `msvcrt`, `ucrtbase`) sin cambiarlas. En Linux, el `ntdll` de Wine habla con una parte de Wine para Linux; en MONE, esa parte la hace el propio kernel, que atiende las llamadas al sistema de Windows (más de 100 por ahora).
+  - El kernel crea los procesos de Windows como lo hace Wine: proceso, hilo, pila, parámetros, entorno, memoria compartida con la hora (`KUSER_SHARED_DATA`) y el mapa de DLL de la API (`apisetschema`).
+  - Memoria virtual de Windows (reservar, confirmar, proteger, consultar), secciones y archivos mapeados, archivos y carpetas del disco con rutas `C:\`, consola de Windows, eventos, mutex, semáforos y esperas.
+  - Los errores de los programas (por ejemplo, un acceso a memoria inválido) llegan al programa como excepciones de Windows, para que los atrape con `try`/`except`.
+  - Idioma español de México (es-MX) con las tablas de idioma de Wine.
+  - `holamundo.exe`, un programa normal de C compilado con MinGW: usa `printf`, argumentos, memoria dinámica, crea, lee y borra un archivo, y pide la hora: `esperar holamundo.exe`.
+  - Mensajes claros cuando falta algo, por ejemplo: `MONE: el programa uso FuncionQueNoExiste de kernel32.dll, que MONE todavia no tiene.`
+  - Comando nuevo: `rastreo` muestra cada llamada al sistema de Windows y su resultado (para diagnosticar programas que no funcionan).
+
+Siguiente según el plan: más programas de consola reales (hilos, registro, procesos hijos) y luego ventanas.
 
 ## Compilar y probar
 
 Hace falta Linux (o WSL2 en Windows) con estas herramientas:
 
 ```sh
-sudo apt install clang lld make git xorriso qemu-system-x86 ovmf python3 mtools dosfstools ntfs-3g gcc-mingw-w64-x86-64
+sudo apt install clang lld make git xorriso qemu-system-x86 ovmf python3 mtools dosfstools ntfs-3g gcc-mingw-w64-x86-64 gcc flex bison
 ```
 
 Luego:
 
 ```sh
 make deps      # descarga Limine, limine-protocol y flanterm
+make wine      # descarga Wine 11.0 y compila sus DLL de Windows (tarda unos minutos, solo la primera vez)
 make           # compila el kernel y crea build/mone.iso
 make disks     # crea discos de prueba FAT32 (MBR y GPT) y NTFS en build/ (NTFS usa sudo y ntfs-3g)
 make run-bios  # arranca en QEMU con BIOS
@@ -72,7 +83,8 @@ La ISO `build/mone.iso` también se puede grabar en un USB para probar en una PC
 | `user/` | Programas de ejemplo en modo usuario y su biblioteca mínima |
 | `kernel/linker.ld` | Cómo se coloca el kernel en memoria |
 | `limine.conf` | Configuración del cargador de arranque |
-| `scripts/` | Descarga de dependencias y prueba de arranque |
+| `user/win/` | Programas de Windows de prueba (`.exe`), compilados con MinGW |
+| `scripts/` | Descarga de dependencias, compilación de Wine y prueba de arranque |
 | `docs/` | Plan y documentación |
 
 ## Reglas para contribuir
@@ -82,4 +94,4 @@ La ISO `build/mone.iso` también se puede grabar en un USB para probar en una PC
 
 ## Licencia
 
-MONE es software libre bajo la licencia **GPL-2.0-or-later** (ver [LICENSE](LICENSE)). Las bibliotecas de usuario que se añadan más adelante usarán **LGPL-2.1-or-later**, para que cualquier programa pueda ejecutarse sobre ellas. Las dependencias externas tienen sus propias licencias libres: Limine y limine-protocol (BSD-2-Clause y 0BSD) y flanterm (BSD-2-Clause).
+MONE es software libre bajo la licencia **GPL-2.0-or-later** (ver [LICENSE](LICENSE)). Las bibliotecas de usuario que se añadan más adelante usarán **LGPL-2.1-or-later**, para que cualquier programa pueda ejecutarse sobre ellas. Las dependencias externas tienen sus propias licencias libres: Limine y limine-protocol (BSD-2-Clause y 0BSD), flanterm (BSD-2-Clause) y Wine (**LGPL-2.1-or-later**). Las DLL de Wine se compilan desde su código fuente público (`scripts/build-wine.sh`) y se copian al disco sin cambios; quien distribuya un disco de MONE con ellas debe ofrecer también ese código fuente, como pide la LGPL.

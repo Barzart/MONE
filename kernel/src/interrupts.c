@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include "apic.h"
@@ -7,6 +8,8 @@
 #include "gdt.h"
 #include "interrupts.h"
 #include "process.h"
+#include "usercopy.h"
+#include "nt.h"
 
 struct idt_entry {
     uint16_t offset_low;
@@ -95,6 +98,16 @@ static void dump_registers(const struct interrupt_frame *f) {
     kprintf("  r13=%016lx r14=%016lx r15=%016lx\n", f->r13, f->r14, f->r15);
 }
 
+extern char user_copy_start[], user_copy_end[], user_copy_fault[];
+
+bool usercopy_fixup(uint64_t *rip) {
+    if (*rip >= (uint64_t)user_copy_start && *rip < (uint64_t)user_copy_end) {
+        *rip = (uint64_t)user_copy_fault;
+        return true;
+    }
+    return false;
+}
+
 void interrupt_dispatch(struct interrupt_frame *frame) {
     uint64_t v = frame->vector;
 
@@ -107,6 +120,18 @@ void interrupt_dispatch(struct interrupt_frame *frame) {
         }
         handlers[v](frame);
         return;
+    }
+
+    if ((v == 14 || v == 13) && (frame->cs & 3) == 0 && usercopy_fixup(&frame->rip)) {
+        return; /* Copia de/hacia un programa con una dirección mala. */
+    }
+
+    if (v < 32 && (frame->cs & 3) == 3 && process_current()->windows) {
+        /* Programa de Windows: la excepción se le entrega para que la atienda. */
+        if (nt_exception(frame, v, v == 14 ? read_cr2() : 0)) {
+            return;
+        }
+        process_exit(-(int)v - 1);
     }
 
     if (v < 32 && (frame->cs & 3) == 3) {

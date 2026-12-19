@@ -8,6 +8,8 @@
 #include "keyboard.h"
 #include "pci.h"
 #include "pmm.h"
+#include "nt.h"
+#include "pe.h"
 #include "process.h"
 #include "programs.h"
 #include "rtc.h"
@@ -115,6 +117,8 @@ static void cmd_help(void) {
             "  ps                  lista hilos y procesos\n"
             "  memoria             muestra el uso de memoria\n"
             "  tiempo              tiempo desde el arranque\n"
+            "  rastreo             muestra (o deja de mostrar) las llamadas\n"
+            "                      de los programas de Windows\n"
             "  limpiar             borra la pantalla\n");
 }
 
@@ -176,7 +180,8 @@ static struct process *start(const char *name) {
         pname[n] = base[n];
     }
     pname[n] = '\0';
-    struct process *p = process_spawn(pname, data, size);
+    struct process *p = pe_is_pe(data, size) ? nt_spawn(pname, path, data, size)
+                                             : process_spawn(pname, data, size);
     kfree(data);
     return p;
 }
@@ -491,6 +496,10 @@ static void execute(char *line) {
         cmd_help();
     } else if (str_eq(line, "eco")) {
         kprintf("Eco: %s\n", args);
+    } else if (str_eq(line, "rastreo")) {
+        /* Muestra cada llamada al sistema de los programas de Windows. */
+        nt_trace = !nt_trace;
+        kprintf("Rastreo de llamadas de Windows: %s\n", nt_trace ? "activado" : "desactivado");
     } else if (str_eq(line, "programas")) {
         cmd_programs();
     } else if (str_eq(line, "ejecutar")) {

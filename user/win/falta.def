@@ -1,0 +1,4 @@
+; Biblioteca de importación con una función que kernel32.dll no tiene.
+LIBRARY kernel32.dll
+EXPORTS
+FuncionQueNoExiste
