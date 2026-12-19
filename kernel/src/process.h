@@ -65,6 +65,8 @@ void process_user_return(void);
 __attribute__((noreturn)) void process_thread_exit(int code);
 /* Pide a los demás hilos del proceso actual que terminen. */
 void process_kill_others(void);
+/* Pide a todos los hilos de otro proceso que terminen, con ese código. */
+void process_kill(struct process *p, int code);
 /* Descarta un proceso que no llegó a arrancar. */
 void process_abort(struct process *p);
 

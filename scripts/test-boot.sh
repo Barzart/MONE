@@ -14,7 +14,8 @@
 #      en el disco,
 #   6. con disco: corren programas de Windows (.exe) con las DLL de Wine
 #      (kernel32, msvcrt, advapi32), incluido un "hola mundo" con printf y
-#      archivos, un programa con varios hilos y otro que usa el registro.
+#      archivos, un programa con varios hilos, otro que usa el registro y
+#      otro que abre programas hijos (CreateProcess).
 # Uso: scripts/test-boot.sh <ruta-iso> <ruta-ovmf>
 set -u
 
@@ -158,6 +159,11 @@ probar() {
         teclear "$sock" "esperar registro.exe"
         esperar "$log" "Registro: todo correcto" || resultado="FALLO (registro de Windows)"
         esperar "$log" "(registro) termino con codigo 0" || resultado="FALLO (registro.exe)"
+    fi
+    if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
+        teclear "$sock" "esperar padre.exe"
+        esperar "$log" "Procesos: todo correcto" || resultado="FALLO (un programa no pudo abrir otros)"
+        esperar "$log" "(padre) termino con codigo 0" || resultado="FALLO (padre.exe)"
     fi
     if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
         teclear "$sock" "esperar archivos"
