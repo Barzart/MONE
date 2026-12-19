@@ -12,6 +12,9 @@ enum process_state {
 };
 
 struct thread;
+struct vfs_file;
+
+#define PROCESS_MAX_FILES 16
 
 struct process {
     int pid;
@@ -22,6 +25,7 @@ struct process {
     enum process_state state;
     int exit_code;
     struct thread *thread;
+    struct vfs_file *files[PROCESS_MAX_FILES]; /* Archivos abiertos. */
     struct process *next;
 };
 

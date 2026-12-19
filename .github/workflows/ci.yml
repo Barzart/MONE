@@ -13,7 +13,7 @@ jobs:
       - name: Instalar herramientas
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang lld make xorriso qemu-system-x86 ovmf python3 mtools
+          sudo apt-get install -y clang lld make xorriso qemu-system-x86 ovmf python3 mtools dosfstools ntfs-3g
 
       - name: Descargar dependencias
         run: make deps

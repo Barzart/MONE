@@ -12,6 +12,7 @@
 #include <limine.h>
 #include "acpi.h"
 #include "ahci.h"
+#include "nvme.h"
 #include "block.h"
 #include "apic.h"
 #include "console.h"
@@ -220,6 +221,7 @@ void kmain(void) {
     pci_init();
     kprintf("PCI: %d dispositivos\n", pci_device_count());
     int disks = ahci_init();
+    disks += nvme_init();
     for (int i = 0; i < block_count(); i++) {
         struct block_device *d = block_get(i);
         uint64_t mib = d->sector_count * d->sector_size / (1024 * 1024);
@@ -230,12 +232,14 @@ void kmain(void) {
         }
     }
     if (disks == 0) {
-        kprintf("Disco: no se encontro ningun disco SATA\n");
+        kprintf("Disco: no se encontro ningun disco SATA ni NVMe\n");
     }
-    if (vfs_init()) {
-        kprintf("Archivos: %s montado en /\n", vfs_root_description());
+    if (vfs_init() > 0) {
+        for (int i = 0; i < vfs_mount_count(); i++) {
+            kprintf("Archivos: %s montado en %s\n", vfs_mount_description(i), vfs_mount_path(i));
+        }
     } else {
-        kprintf("Archivos: no hay ningun volumen FAT\n");
+        kprintf("Archivos: no hay ningun volumen FAT ni NTFS\n");
     }
     kprintf("MONE: arranque completo\n");
 

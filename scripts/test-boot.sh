@@ -43,7 +43,7 @@ teclear() {
     python3 - "$1" "$2" <<'PY'
 import socket, sys, time
 teclas = {" ": "spc", "/": "shift-7", ".": "dot", "ñ": "semicolon", "@": "alt_r-q",
-          "-": "slash", "_": "shift-slash"}
+          "-": "slash", "_": "shift-slash", '"': "shift-2", ",": "comma", ":": "shift-dot"}
 acentos = {"á": "a", "é": "e", "í": "i", "ó": "o", "ú": "u"}
 s = socket.socket(socket.AF_UNIX)
 s.connect(sys.argv[1])
@@ -56,6 +56,8 @@ for c in sys.argv[2]:
     if c in acentos:
         tecla("bracket_left")   # Tecla muerta de tilde.
         tecla(acentos[c])
+    elif "A" <= c <= "Z":
+        tecla("shift-" + c.lower())
     else:
         tecla(teclas.get(c, c))
 tecla("ret")
@@ -65,16 +67,27 @@ PY
 }
 
 probar() {
-    # probar <nombre> <imagen-de-disco o "-"> <argumentos de QEMU...>
+    # probar <nombre> <disco> <argumentos de QEMU...>
+    # <disco> es "-" (sin disco), una imagen FAT (SATA) o "nvme:<imagen>".
+    # Si la variable NTFS tiene una imagen, se conecta como segundo disco SATA.
+    # Se trabaja sobre una copia del disco FAT: al final se revisa con fsck.fat.
     nombre="$1"
     disco="$2"
     shift 2
     log="build/serial-$nombre.log"
     sock="build/monitor-$nombre.sock"
-    rm -f "$log" "$sock"
+    copia="build/prueba-$nombre.img"
+    rm -f "$log" "$sock" "$copia"
     if [ "$disco" != "-" ]; then
-        set -- "$@" -drive "file=$disco,format=raw,if=none,id=disco,snapshot=on" \
-            -device ide-hd,drive=disco,bus=ide.0
+        cp "${disco#nvme:}" "$copia"
+        if [ "${disco#nvme:}" != "$disco" ]; then
+            set -- "$@" -drive "file=$copia,format=raw,if=none,id=disco" -device nvme,serial=MONE0001,drive=disco
+        else
+            set -- "$@" -drive "file=$copia,format=raw,if=none,id=disco" -device ide-hd,drive=disco,bus=ide.0
+        fi
+    fi
+    if [ -n "${NTFS:-}" ]; then
+        set -- "$@" -drive "file=$NTFS,format=raw,if=none,id=ntfs,snapshot=on" -device ide-hd,drive=ntfs,bus=ide.1
     fi
     timeout "$((TIMEOUT * 3))" qemu-system-x86_64 -M q35 -boot d -cdrom "$ISO" \
         -display none -serial "file:$log" -monitor "unix:$sock,server,nowait" \
@@ -109,8 +122,47 @@ probar() {
         esperar "$log" "(saludo) termino con codigo 7" || resultado="FALLO (no ejecuto el programa del disco)"
     fi
 
+    if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
+        teclear "$sock" "esperar archivos"
+        esperar "$log" "(archivos) termino con codigo 0" || resultado="FALLO (un programa no pudo usar archivos)"
+    fi
+    if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
+        teclear "$sock" "carpeta /notas"
+        teclear "$sock" "escribir /notas/dia.txt Hoy compré pan"
+        teclear "$sock" "agregar /notas/dia.txt y café"
+        teclear "$sock" "leer /notas/dia.txt"
+        esperar "$log" "y café" || resultado="FALLO (no escribio un archivo)"
+    fi
+    if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
+        teclear "$sock" "copiar \"/documentos/plan de MONE.md\" /notas"
+        teclear "$sock" "mover /notas /guardado"
+        teclear "$sock" "suma \"/guardado/plan de MONE.md\""
+        esperar "$log" "CRC32 $SUMA_PLAN" || resultado="FALLO (la copia no es identica)"
+    fi
+    if [ "$resultado" = "OK" ] && [ -n "${NTFS:-}" ]; then
+        teclear "$sock" "leer \"/discos/disco1p1/Archivos de programa/Prueba/léeme.txt\""
+        esperar "$log" "Hola desde NTFS. Ñandú" || resultado="FALLO (no leyo NTFS)"
+    fi
+    if [ "$resultado" = "OK" ] && [ -n "${NTFS:-}" ]; then
+        teclear "$sock" "suma /discos/disco1p1/fragmentado.bin"
+        esperar "$log" "CRC32 $SUMA_FRAGMENTADO" || resultado="FALLO (archivo NTFS fragmentado mal leido)"
+    fi
+    if [ "$resultado" = "OK" ] && [ -n "${NTFS:-}" ]; then
+        teclear "$sock" "leer /discos/disco1p1/muchos/archivo-321.txt"
+        esperar "$log" "Soy el archivo 321." || resultado="FALLO (no encontro en una carpeta NTFS grande)"
+    fi
+
     kill "$pid" 2>/dev/null
     wait "$pid" 2>/dev/null
+    if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
+        # La partición FAT empieza en 1 MiB.
+        dd if="$copia" of="$copia.part" bs=1M skip=1 2>/dev/null
+        if ! fsck.fat -n "$copia.part" > "build/fsck-$nombre.log" 2>&1; then
+            resultado="FALLO (fsck.fat encontro errores, ver build/fsck-$nombre.log)"
+        fi
+        rm -f "$copia.part"
+    fi
+    rm -f "$copia"
     echo "$resultado  $nombre"
     sed 's/^/      /' "$log" | tr -d '\033' | grep -v "^      \[" || true
     if [ "$resultado" != "OK" ]; then
@@ -118,8 +170,12 @@ probar() {
     fi
 }
 
-probar bios-mbr build/disco-mbr.img -m 512M
+SUMA_PLAN=$(python3 -c "import zlib;print('%08x' % zlib.crc32(open('docs/plan.md','rb').read()))")
+SUMA_FRAGMENTADO=$(python3 scripts/make-ntfs-disk.py --sumas | cut -d" " -f1)
+
+NTFS=build/disco-ntfs.img probar bios-mbr-ntfs build/disco-mbr.img -m 512M
 probar uefi-gpt build/disco-gpt.img -m 512M -bios "$OVMF"
+probar uefi-nvme-gpt nvme:build/disco-gpt.img -m 512M -bios "$OVMF"
 probar bios-4cpu-4g-gpt build/disco-gpt.img -m 4G -smp 4
 probar bios-sin-disco - -m 512M
 
