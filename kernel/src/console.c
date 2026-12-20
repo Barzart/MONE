@@ -5,10 +5,22 @@
 #include <flanterm.h>
 #include <flanterm_backends/fb.h>
 #include "console.h"
+#include "desktop.h"
 #include "cpu.h"
 #include "serial.h"
 
 static struct flanterm_context *term;
+/* Con el escritorio abierto, el texto va a la terminal de su ventana. */
+static struct flanterm_context *redirect;
+
+void console_set_redirect(struct flanterm_context *ctx) {
+    uint64_t flags = console_lock();
+    redirect = ctx;
+    if (ctx == NULL && term != NULL) {
+        flanterm_full_refresh(term); /* Volver a pintar la pantalla de texto. */
+    }
+    console_unlock(flags);
+}
 
 bool console_init_framebuffer(struct limine_framebuffer *fb) {
     if (fb == NULL || fb->bpp != 32) {
@@ -38,12 +50,14 @@ void console_putc(char c) {
         serial_putc('\r');
     }
     serial_putc(c);
-    if (term != NULL) {
+    struct flanterm_context *t = redirect != NULL ? redirect : term;
+    if (t != NULL) {
         /* La terminal necesita "\r\n" para volver al inicio de la línea. */
         if (c == '\n') {
-            flanterm_write(term, "\r", 1);
+            flanterm_write(t, "\r", 1);
         }
-        flanterm_write(term, &c, 1);
+        flanterm_write(t, &c, 1);
+        if (t == redirect) desktop_console_changed();
     }
 }
 

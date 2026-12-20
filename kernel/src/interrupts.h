@@ -17,6 +17,7 @@ struct interrupt_frame {
 /* Vectores de las interrupciones de hardware. */
 #define VECTOR_TIMER    32
 #define VECTOR_KEYBOARD 33
+#define VECTOR_MOUSE    34
 #define VECTOR_SPURIOUS 0xff
 
 typedef void (*interrupt_handler)(struct interrupt_frame *frame);

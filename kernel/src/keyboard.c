@@ -5,6 +5,7 @@
 #include "apic.h"
 #include "cpu.h"
 #include "interrupts.h"
+#include "desktop.h"
 #include "keyboard.h"
 
 #define PS2_DATA    0x60
@@ -153,6 +154,9 @@ static void type_text(const char *s) {
 
 static void on_key(struct interrupt_frame *frame) {
     (void)frame;
+    if ((inb(PS2_STATUS) & 0x21) != 0x01) {
+        return; /* Nada, o un byte del mouse (lo lee su manejador). */
+    }
     uint8_t code = inb(PS2_DATA);
 
     if (code == 0xe0) {
@@ -259,7 +263,8 @@ const char *keyboard_layout_name(void) {
 }
 
 char keyboard_read_char(void) {
-    if (head == tail) {
+    /* Con el escritorio, el teclado es de la consola solo si está al frente. */
+    if (head == tail || !desktop_console_has_focus()) {
         return 0;
     }
     char c = buffer[tail];

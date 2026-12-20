@@ -16,7 +16,9 @@
 #      (kernel32, msvcrt, advapi32), incluido un "hola mundo" con printf y
 #      archivos, un programa con varios hilos, otro que usa el registro y
 #      otro que abre programas hijos (CreateProcess), y programas reales de
-#      consola: cmd.exe de Wine y 7-Zip (comprimir y extraer).
+#      consola: cmd.exe de Wine y 7-Zip (comprimir y extraer),
+#   7. el escritorio: se abre, se arrastra una ventana con el mouse, un clic
+#      trae la consola al frente y se vuelve a la pantalla de texto.
 # Uso: scripts/test-boot.sh <ruta-iso> <ruta-ovmf>
 set -u
 
@@ -56,6 +58,39 @@ esperar_n() {
         i=$((i + 1))
     done
     return 1
+}
+
+monitor() {
+    # monitor <socket> <orden>...: manda órdenes al monitor de QEMU (por
+    # ejemplo, mover el mouse), con una pausa entre cada una.
+    python3 - "$@" <<'PY'
+import socket, sys, time
+s = socket.socket(socket.AF_UNIX)
+s.connect(sys.argv[1])
+time.sleep(0.3)
+s.recv(4096)
+def mandar(orden):
+    s.sendall((orden + "\n").encode())
+    time.sleep(0.05)
+    try:
+        s.recv(4096)
+    except BlockingIOError:
+        pass
+s.setblocking(False)
+for orden in sys.argv[2:]:
+    partes = orden.split()
+    if partes[0] == "mouse_move":
+        # QEMU guarda poco movimiento por evento: mover en pasos cortos.
+        dx, dy = int(partes[1]), int(partes[2])
+        while dx or dy:
+            px = max(-60, min(60, dx)); py = max(-60, min(60, dy))
+            mandar("mouse_move %d %d" % (px, py))
+            dx -= px; dy -= py
+    else:
+        mandar(orden)
+    time.sleep(0.2)
+s.close()
+PY
 }
 
 teclear() {
@@ -112,7 +147,7 @@ probar() {
     if [ -n "${NTFS:-}" ]; then
         set -- "$@" -drive "file=$NTFS,format=raw,if=none,id=ntfs,snapshot=on" -device ide-hd,drive=ntfs,bus=ide.1
     fi
-    timeout "$((TIMEOUT * 3))" qemu-system-x86_64 -M q35 -boot d -cdrom "$ISO" \
+    timeout "$((TIMEOUT * 6))" qemu-system-x86_64 -M q35 -boot d -cdrom "$ISO" \
         -display none -serial "file:$log" -monitor "unix:$sock,server,nowait" \
         -no-reboot "$@" 2>/dev/null &
     pid=$!
@@ -227,6 +262,30 @@ probar() {
     if [ "$resultado" = "OK" ] && [ -n "${NTFS:-}" ]; then
         teclear "$sock" "leer /discos/disco1p1/muchos/archivo-321.txt"
         esperar "$log" "Soy el archivo 321." || resultado="FALLO (no encontro en una carpeta NTFS grande)"
+    fi
+
+    if [ "$resultado" = "OK" ]; then
+        # Escritorio: arrastrar "Acerca de MONE" con el mouse, volver a la
+        # consola con un clic y regresar a la pantalla de texto.
+        teclear "$sock" "escritorio"
+        if esperar "$log" "\[escritorio\] abierto"; then
+            tam=$(grep -a -o "\[escritorio\] abierto: [0-9]*x[0-9]*" "$log" | head -1 | sed 's/.*: //')
+            ancho=${tam%x*}
+            alto=${tam#*x}
+            # El puntero empieza en el centro; la barra de "Acerca de MONE"
+            # está en (ancho - 230, 84) y la consola en (100, 200).
+            dx=$((ancho - 230 - ancho / 2)); dy=$((84 - alto / 2))
+            monitor "$sock" "mouse_move $dx $dy" "mouse_button 1" "mouse_move -150 100" "mouse_move -150 100" "mouse_button 0"
+            esperar "$log" "\[escritorio\] movida: Acerca de MONE" || resultado="FALLO (no se pudo arrastrar una ventana)"
+            # Llevar el puntero a la esquina (0,0) para no depender de dónde
+            # quedó, y de ahí a la consola.
+            monitor "$sock" "mouse_move -2000 -2000" "mouse_move -2000 -2000" "mouse_move 100 200" "mouse_button 1" "mouse_button 0"
+            esperar "$log" "\[escritorio\] al frente: Consola de MONE" || resultado="FALLO (un clic no trajo la consola al frente)"
+            teclear "$sock" "texto"
+            esperar "$log" "De vuelta en la pantalla de texto" || resultado="FALLO (no volvio a la pantalla de texto)"
+        else
+            resultado="FALLO (no abrio el escritorio)"
+        fi
     fi
 
     kill "$pid" 2>/dev/null

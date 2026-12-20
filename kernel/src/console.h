@@ -12,6 +12,11 @@ struct limine_framebuffer;
 bool console_init_framebuffer(struct limine_framebuffer *fb);
 
 void console_putc(char c);
+
+/* Manda la salida a otra terminal (la ventana de la consola del escritorio).
+ * NULL vuelve a la pantalla de texto completa. */
+struct flanterm_context;
+void console_set_redirect(struct flanterm_context *ctx);
 void console_write(const char *s);
 
 /* printf reducido: %s %c %d %i %u %x %X %p %% con ancho, relleno con 0 y l, ll, z. */

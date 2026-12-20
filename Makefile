@@ -81,7 +81,7 @@ SRCS := \
     deps/flanterm/src/flanterm_backends/fb.c
 ASMS := $(wildcard kernel/src/*.S)
 OBJS := $(patsubst %.c,$(BUILD)/obj/%.o,$(SRCS)) $(patsubst %.S,$(BUILD)/obj/%.o,$(ASMS)) \
-        $(BUILD)/obj/programs-data.o
+        $(BUILD)/obj/programs-data.o $(BUILD)/obj/gen/font.o
 
 .SECONDARY:
 .PHONY: all deps disks wine 7zip run-bios run-uefi test clean
@@ -94,6 +94,15 @@ deps:
 $(BUILD)/obj/%.o: %.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
+
+# Letra de 8x16 puntos del escritorio, sacada de flanterm.
+$(BUILD)/gen/font.c: deps/flanterm/src/flanterm_backends/fb.c scripts/gen-font.py
+	@mkdir -p $(dir $@)
+	python3 scripts/gen-font.py $< $@
+
+$(BUILD)/obj/gen/font.o: $(BUILD)/gen/font.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
 
 $(BUILD)/obj/%.o: %.S
 	@mkdir -p $(dir $@)
