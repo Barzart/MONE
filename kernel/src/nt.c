@@ -6,6 +6,8 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "console.h"
+#include "desktop.h"
+#include "moneui.h"
 #include "heap.h"
 #include "nt.h"
 #include "ntsection.h"
@@ -457,6 +459,7 @@ static ntstatus unix_call(uint64_t code, uint64_t args) {
     case UNIX_UNWIND_BUILTIN_DLL:
         return STATUS_UNSUCCESSFUL;
     default:
+        if (code >= MUI_FIRST && code <= MUI_LAST) return (ntstatus)desktop_ui_call((uint32_t)code, args);
         return STATUS_NOT_SUPPORTED;
     }
 }

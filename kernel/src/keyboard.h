@@ -15,5 +15,8 @@ const char *keyboard_layout_name(void);
 /* Devuelve el siguiente byte del texto tecleado (UTF-8), o 0 si no hay ninguno.
  * Letras como ñ o á llegan como dos bytes seguidos. */
 char keyboard_read_char(void);
+/* Igual, sin mirar qué ventana tiene el teclado (lo usa el escritorio para
+ * las ventanas de programas). */
+char keyboard_read_raw(void);
 
 #endif

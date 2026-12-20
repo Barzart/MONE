@@ -85,7 +85,16 @@ El plan completo (arquitectura, etapas, herramientas, licencia y comparación co
   - La prueba automática abre el escritorio, arrastra una ventana con el mouse, trae la consola al frente con un clic y vuelve al texto.
   - Por ahora el reloj muestra la hora de la PC (UTC) y el botón verde todavía no agranda la ventana.
 
-Siguiente según el plan: más ventanas (programas de Windows con ventanas) y, al final, MONE 0.1 en USB.
+- **Etapa 7, parte 2: programas de Windows con ventanas.**
+  - Los programas de Windows ya abren sus propias ventanas en el escritorio de MONE. `ventana.exe` (compilado con MinGW igual que para Windows) muestra texto, figuras, una casilla para escribir y dos botones.
+  - `user32.dll` propia de MONE con ventanas: clases, mensajes (`GetMessage`, `DispatchMessage`, `PostQuitMessage`), pintar (`BeginPaint`, `InvalidateRect`), temporizadores, mouse y teclado, y los controles Botón, Casilla de verificación, Texto y Casilla de texto. `MessageBox` ahora abre un cuadro de verdad con sus botones.
+  - `gdi32.dll` propia de MONE: pinceles, plumas, texto con acentos, rectángulos, elipses, líneas y puntos.
+  - El kernel guarda la imagen de cada ventana, le manda al programa el mouse y el teclado de su ventana y cierra sus ventanas cuando el programa termina. El primer programa con ventana abre el escritorio solo.
+  - Seguridad: un programa solo puede tocar sus propias ventanas (máximo 8), no puede quitarle el frente ni el teclado a otra ventana, y el kernel revisa cada tamaño y dirección que le pasa.
+  - La prueba automática abre `ventana.exe`, escribe un nombre, aprieta "Saludar" (cambia el título) y "Cerrar".
+  - Todavía falta: cambiar el tamaño de una ventana, menús, cuadros de diálogo de los recursos del programa e imágenes (BMP).
+
+Siguiente según el plan: más funciones de ventanas (tamaño, menús, diálogos, imágenes) para programas más grandes y, al final, MONE 0.1 en USB.
 
 ## Compilar y probar
 
@@ -131,4 +140,4 @@ La ISO `build/mone.iso` también se puede grabar en un USB para probar en una PC
 
 ## Licencia
 
-MONE es software libre bajo la licencia **GPL-2.0-or-later** (ver [LICENSE](LICENSE)). Las bibliotecas de usuario que se añadan más adelante usarán **LGPL-2.1-or-later**, para que cualquier programa pueda ejecutarse sobre ellas. Las dependencias externas tienen sus propias licencias libres: Limine y limine-protocol (BSD-2-Clause y 0BSD), flanterm (BSD-2-Clause), Wine (**LGPL-2.1-or-later**) y 7-Zip (**LGPL-2.1-or-later**, con partes BSD-3-Clause y BSD-2-Clause; su licencia se copia al disco como `/programas/7za-licencia.txt`). Las DLL propias de `user/sistema/` usan **LGPL-2.1-or-later**. Las DLL de Wine se compilan desde su código fuente público (`scripts/build-wine.sh`) y se copian al disco sin cambios; quien distribuya un disco de MONE con ellas debe ofrecer también ese código fuente, como pide la LGPL.
+MONE es software libre bajo la licencia **GPL-2.0-or-later** (ver [LICENSE](LICENSE)). Las bibliotecas de usuario que se añadan más adelante usarán **LGPL-2.1-or-later**, para que cualquier programa pueda ejecutarse sobre ellas. Las dependencias externas tienen sus propias licencias libres: Limine y limine-protocol (BSD-2-Clause y 0BSD), flanterm (BSD-2-Clause), Wine (**LGPL-2.1-or-later**) y 7-Zip (**LGPL-2.1-or-later**, con partes BSD-3-Clause y BSD-2-Clause; su licencia se copia al disco como `/programas/7za-licencia.txt`). Las DLL propias de `user/sistema/` usan **LGPL-2.1-or-later**; el escritorio y `gdi32.dll` usan la letra de 8x16 puntos de flanterm (BSD-2-Clause, Copyright (C) 2022-2026 Mintsuki and contributors). Las DLL de Wine se compilan desde su código fuente público (`scripts/build-wine.sh`) y se copian al disco sin cambios; quien distribuya un disco de MONE con ellas debe ofrecer también ese código fuente, como pide la LGPL.

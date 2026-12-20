@@ -271,3 +271,12 @@ char keyboard_read_char(void) {
     tail = (tail + 1) % BUFFER_SIZE;
     return c;
 }
+
+char keyboard_read_raw(void) {
+    if (head == tail) {
+        return 0;
+    }
+    char c = buffer[tail];
+    tail = (tail + 1) % BUFFER_SIZE;
+    return c;
+}

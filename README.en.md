@@ -85,7 +85,16 @@ The full plan (architecture, stages, tools, license and comparison with ReactOS 
   - The automatic test opens the desktop, drags a window with the mouse, brings the console to the front with a click and returns to text mode.
   - For now the clock shows the PC's time (UTC) and the green button does not enlarge the window yet.
 
-Next in the plan: more windows (Windows programs with windows) and, at the end, MONE 0.1 on USB.
+- **Stage 7, part 2: Windows programs with windows.**
+  - Windows programs now open their own windows on the MONE desktop. `ventana.exe` (built with MinGW exactly as for Windows) shows text, shapes, a text box and two buttons.
+  - MONE's own `user32.dll` with windows: classes, messages (`GetMessage`, `DispatchMessage`, `PostQuitMessage`), painting (`BeginPaint`, `InvalidateRect`), timers, mouse and keyboard, and the Button, Check box, Static and Edit controls. `MessageBox` now opens a real dialog with its buttons.
+  - MONE's own `gdi32.dll`: brushes, pens, text with accents, rectangles, ellipses, lines and pixels.
+  - The kernel keeps each window's image, sends each program the mouse and keyboard input for its window, and closes its windows when the program ends. The first program with a window opens the desktop by itself.
+  - Security: a program can only touch its own windows (8 at most), cannot take the front position or the keyboard away from another window, and the kernel checks every size and address it receives.
+  - The automatic test opens `ventana.exe`, types a name, presses "Saludar" (which changes the title) and "Cerrar".
+  - Still missing: resizing windows, menus, dialogs from program resources, and images (BMP).
+
+Next in the plan: more window features (resizing, menus, dialogs, images) for bigger programs and, at the end, MONE 0.1 on USB.
 
 ## Build and test
 
@@ -131,4 +140,4 @@ The `build/mone.iso` image can also be written to a USB stick to try on a real P
 
 ## License
 
-MONE is free software under the **GPL-2.0-or-later** license (see [LICENSE](LICENSE)). User libraries added later will use **LGPL-2.1-or-later**, so any program can run on top of them. External dependencies have their own free licenses: Limine and limine-protocol (BSD-2-Clause and 0BSD), flanterm (BSD-2-Clause), Wine (**LGPL-2.1-or-later**) and 7-Zip (**LGPL-2.1-or-later**, with BSD-3-Clause and BSD-2-Clause parts; its license is copied to the disk as `/programas/7za-licencia.txt`). MONE's own DLLs in `user/sistema/` use **LGPL-2.1-or-later**. Wine's DLLs are built from their public source code (`scripts/build-wine.sh`) and copied to the disk unchanged; anyone who distributes a MONE disk with them must also offer that source code, as the LGPL requires.
+MONE is free software under the **GPL-2.0-or-later** license (see [LICENSE](LICENSE)). User libraries added later will use **LGPL-2.1-or-later**, so any program can run on top of them. External dependencies have their own free licenses: Limine and limine-protocol (BSD-2-Clause and 0BSD), flanterm (BSD-2-Clause), Wine (**LGPL-2.1-or-later**) and 7-Zip (**LGPL-2.1-or-later**, with BSD-3-Clause and BSD-2-Clause parts; its license is copied to the disk as `/programas/7za-licencia.txt`). MONE's own DLLs in `user/sistema/` use **LGPL-2.1-or-later**; the desktop and `gdi32.dll` use flanterm's 8x16 font (BSD-2-Clause, Copyright (C) 2022-2026 Mintsuki and contributors). Wine's DLLs are built from their public source code (`scripts/build-wine.sh`) and copied to the disk unchanged; anyone who distributes a MONE disk with them must also offer that source code, as the LGPL requires.
