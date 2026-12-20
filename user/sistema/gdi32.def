@@ -1,5 +1,6 @@
 LIBRARY gdi32.dll
 EXPORTS
+    AbortDoc
     BitBlt
     CreateBitmap
     CreateCompatibleBitmap
@@ -14,6 +15,8 @@ EXPORTS
     DeleteDC
     DeleteObject
     Ellipse
+    EndDoc
+    EndPage
     ExtTextOutA
     ExtTextOutW
     GetBkColor
@@ -21,6 +24,7 @@ EXPORTS
     GetCharWidthW
     GetCurrentObject
     GetDeviceCaps
+    GetMapMode
     GetObjectA
     GetObjectType
     GetObjectW
@@ -41,6 +45,7 @@ EXPORTS
     MoneCreateDC
     MoneDeleteDC
     MoneFillRect
+    MoneFontHeight
     MoneTextWidth
     MoveToEx
     PatBlt
@@ -52,11 +57,15 @@ EXPORTS
     SetDCBrushColor
     SetDCPenColor
     SetDIBitsToDevice
+    SetMapMode
     SetPixel
     SetPixelV
     SetStretchBltMode
     SetTextAlign
     SetTextColor
+    StartDocA
+    StartDocW
+    StartPage
     StretchBlt
     StretchDIBits
     TextOutA

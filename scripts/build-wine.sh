@@ -18,7 +18,7 @@ src="${WINE_SRC:-$here/build/wine-src/src}"
 obj="${WINE_OBJ:-$here/build/wine-src/obj}"
 
 dlls="ntdll kernelbase kernel32 msvcrt ucrtbase apisetschema advapi32 sechost cryptbase"
-programs="cmd"
+programs="cmd notepad"
 nls="locale l_intl sortdefault c_437 c_850 c_1252 c_20127 normnfc normnfd normnfkc normnfkd normidna"
 
 # Commit exacto de cada versión: si alguien moviera la etiqueta en el
@@ -37,6 +37,18 @@ if [ "$actual" != "$expected" ]; then
     echo "build-wine.sh: el código de Wine ($actual) no es el esperado ($expected)" >&2
     exit 1
 fi
+
+# Arreglos pequeños a programas de Wine (scripts/wine-parches/*.patch): cada
+# uno corrige un error de Wine que también afecta a MONE. Se aplican una vez.
+for parche in "$here"/scripts/wine-parches/*.patch; do
+    [ -f "$parche" ] || continue
+    if git -C "$src" apply --check "$parche" 2>/dev/null; then
+        git -C "$src" apply "$parche"
+    elif ! git -C "$src" apply -R --check "$parche" 2>/dev/null; then
+        echo "build-wine.sh: no se pudo aplicar $parche" >&2
+        exit 1
+    fi
+done
 
 mkdir -p "$obj"
 if [ ! -f "$obj/Makefile" ]; then

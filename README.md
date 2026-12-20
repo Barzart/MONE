@@ -115,7 +115,17 @@ El plan completo (arquitectura, etapas, herramientas, licencia y comparación co
   - El escritorio la usa en la barra de arriba, los títulos de las ventanas, el reloj, el muelle y "Acerca de".
   - Los programas de Windows también la usan: `gdi32.dll` dibuja con ella y mide el texto (`GetTextExtentPoint32`, `GetTextMetrics`, `DrawText`), y `CreateFont` elige el tamaño y la negrita. Las letras de ancho fijo (Courier, Consolas) y la consola siguen con la letra de 8x16.
 
-Siguiente según el plan: programas de Windows más grandes (por ejemplo, el Bloc de notas de Wine) y, al final, MONE 0.1 en USB.
+- **El Bloc de notas funciona en MONE.**
+  - El Bloc de notas de Wine (`notepad.exe`) abre en español: se escribe, se copia y pega, se busca y reemplaza, se cambia la letra, y se abren y guardan archivos.
+  - Teclado completo para los programas: flechas, Inicio, Fin, Supr, Re Pág, Av Pág, y atajos con Ctrl y Opción (Alt), como Ctrl+S o Ctrl+C (`TranslateAccelerator`, `GetKeyState`).
+  - Portapapeles del sistema, compartido entre programas (`OpenClipboard`, `SetClipboardData`, `GetClipboardData`), de hasta 4 MiB.
+  - Casilla de texto completa (`Edit`): varias líneas, ajuste de línea, selección con el mouse y el teclado, barras de desplazamiento, deshacer y los mensajes `EM_*`.
+  - Nuevas DLL propias: `comdlg32.dll` con los cuadros de Abrir, Guardar como, Buscar, Reemplazar y Letra (imprimir todavía no: MONE avisa que aún no hay impresoras), `comctl32.dll` con la barra de estado, y `shlwapi.dll` con funciones de texto y rutas.
+  - Wine se compila ahora con sus traducciones (`gettext`), así que sus programas salen en español.
+  - Un arreglo pequeño al Bloc de notas de Wine (`scripts/wine-parches/`): "Reemplazar todo" no terminaba cuando ya no encontraba el texto.
+  - La prueba automática abre el Bloc de notas, escribe, copia y pega, guarda con Ctrl+S en "Guardar como", lo cierra con el botón rojo y revisa el archivo guardado.
+
+Siguiente según el plan: más programas de Windows grandes y, al final, MONE 0.1 en USB.
 
 ## Compilar y probar
 
@@ -149,7 +159,8 @@ La ISO `build/mone.iso` también se puede grabar en un USB para probar en una PC
 | `kernel/linker.ld` | Cómo se coloca el kernel en memoria |
 | `limine.conf` | Configuración del cargador de arranque |
 | `user/win/` | Programas de Windows de prueba (`.exe`), compilados con MinGW |
-| `user/sistema/` | DLL mínimas propias de MONE (`user32`, `shell32`, `oleaut32`) |
+| `user/sistema/` | DLL propias de MONE (`user32`, `gdi32`, `comdlg32`, `comctl32`, `shlwapi`, `shell32`, `oleaut32`) |
+| `scripts/wine-parches/` | Arreglos pequeños a programas de Wine |
 | `fonts/` | MONE Letra, la letra del sistema (SIL OFL 1.1) |
 | `scripts/` | Descarga de dependencias, compilación de Wine y prueba de arranque |
 | `docs/` | Plan y documentación |
@@ -162,4 +173,4 @@ La ISO `build/mone.iso` también se puede grabar en un USB para probar en una PC
 
 ## Licencia
 
-MONE es software libre bajo la licencia **GPL-2.0-or-later** (ver [LICENSE](LICENSE)). Las bibliotecas de usuario que se añadan más adelante usarán **LGPL-2.1-or-later**, para que cualquier programa pueda ejecutarse sobre ellas. Las dependencias externas tienen sus propias licencias libres: Limine y limine-protocol (BSD-2-Clause y 0BSD), flanterm (BSD-2-Clause), Wine (**LGPL-2.1-or-later**) y 7-Zip (**LGPL-2.1-or-later**, con partes BSD-3-Clause y BSD-2-Clause; su licencia se copia al disco como `/programas/7za-licencia.txt`). Las DLL propias de `user/sistema/` usan **LGPL-2.1-or-later**. MONE Letra (`fonts/`, basada en Liberation Sans y Liberation Serif de Red Hat) usa la **SIL Open Font License 1.1**; su licencia se copia al disco como `/sistema/letra-licencia.txt`. Para lo que no tiene MONE Letra (la consola, las letras de ancho fijo), se usa la letra de 8x16 puntos de flanterm (BSD-2-Clause, Copyright (C) 2022-2026 Mintsuki and contributors). Las DLL de Wine se compilan desde su código fuente público (`scripts/build-wine.sh`) y se copian al disco sin cambios; quien distribuya un disco de MONE con ellas debe ofrecer también ese código fuente, como pide la LGPL.
+MONE es software libre bajo la licencia **GPL-2.0-or-later** (ver [LICENSE](LICENSE)). Las bibliotecas de usuario que se añadan más adelante usarán **LGPL-2.1-or-later**, para que cualquier programa pueda ejecutarse sobre ellas. Las dependencias externas tienen sus propias licencias libres: Limine y limine-protocol (BSD-2-Clause y 0BSD), flanterm (BSD-2-Clause), Wine (**LGPL-2.1-or-later**) y 7-Zip (**LGPL-2.1-or-later**, con partes BSD-3-Clause y BSD-2-Clause; su licencia se copia al disco como `/programas/7za-licencia.txt`). Las DLL propias de `user/sistema/` usan **LGPL-2.1-or-later**. MONE Letra (`fonts/`, basada en Liberation Sans y Liberation Serif de Red Hat) usa la **SIL Open Font License 1.1**; su licencia se copia al disco como `/sistema/letra-licencia.txt`. Para lo que no tiene MONE Letra (la consola, las letras de ancho fijo), se usa la letra de 8x16 puntos de flanterm (BSD-2-Clause, Copyright (C) 2022-2026 Mintsuki and contributors). Las DLL de Wine se compilan desde su código fuente público (`scripts/build-wine.sh`) y se copian al disco sin cambios (el Bloc de notas lleva un arreglo pequeño, en `scripts/wine-parches/`); quien distribuya un disco de MONE con ellas debe ofrecer también ese código fuente, como pide la LGPL.

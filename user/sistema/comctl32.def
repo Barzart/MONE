@@ -1,0 +1,10 @@
+LIBRARY comctl32.dll
+EXPORTS
+    InitCommonControls @17
+    CreateStatusWindowA @6
+    CreateStatusWindowW @21
+    InitCommonControlsEx @81
+    SetWindowSubclass @410
+    GetWindowSubclass @411
+    RemoveWindowSubclass @412
+    DefSubclassProc @413

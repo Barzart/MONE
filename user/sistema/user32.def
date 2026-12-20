@@ -22,7 +22,12 @@ EXPORTS
     CheckMenuRadioItem
     CheckRadioButton
     ClientToScreen
+    CloseClipboard
+    CopyAcceleratorTableW
     CopyRect
+    CountClipboardFormats
+    CreateAcceleratorTableA
+    CreateAcceleratorTableW
     CreateDialogIndirectParamW
     CreateDialogParamA
     CreateDialogParamW
@@ -35,6 +40,7 @@ EXPORTS
     DefWindowProcA
     DefWindowProcW
     DeleteMenu
+    DestroyAcceleratorTable
     DestroyIcon
     DestroyMenu
     DestroyWindow
@@ -44,15 +50,17 @@ EXPORTS
     DialogBoxParamW
     DispatchMessageA
     DispatchMessageW
-    DllMain
     DrawMenuBar
     DrawTextA
     DrawTextW
+    EmptyClipboard
     EnableMenuItem
     EnableWindow
     EndDialog
     EndMenu
     EndPaint
+    EnumClipboardFormats
+    EnumDisplayMonitors
     EqualRect
     FillRect
     FrameRect
@@ -61,6 +69,10 @@ EXPORTS
     GetAsyncKeyState
     GetCapture
     GetClientRect
+    GetClipboardData
+    GetClipboardFormatNameW
+    GetClipboardOwner
+    GetClipboardSequenceNumber
     GetCursorPos
     GetDC
     GetDesktopWindow
@@ -70,9 +82,13 @@ EXPORTS
     GetDlgItemInt
     GetDlgItemTextA
     GetDlgItemTextW
+    GetDoubleClickTime
+    GetDpiForSystem
+    GetDpiForWindow
     GetFocus
     GetForegroundWindow
     GetKeyState
+    GetKeyboardState
     GetMenu
     GetMenuItemCount
     GetMenuItemID
@@ -82,8 +98,12 @@ EXPORTS
     GetMessagePos
     GetMessageTime
     GetMessageW
+    GetMonitorInfoA
+    GetMonitorInfoW
     GetNextDlgTabItem
+    GetOpenClipboardWindow
     GetParent
+    GetPriorityClipboardFormat
     GetPropW
     GetSubMenu
     GetSysColor
@@ -96,6 +116,7 @@ EXPORTS
     GetWindowLongPtrA
     GetWindowLongPtrW
     GetWindowLongW
+    GetWindowPlacement
     GetWindowRect
     GetWindowTextA
     GetWindowTextLengthA
@@ -110,15 +131,18 @@ EXPORTS
     IsCharAlphaW
     IsCharLowerW
     IsCharUpperW
+    IsClipboardFormatAvailable
     IsDialogMessageA
     IsDialogMessageW
     IsDlgButtonChecked
     IsMenu
+    IsProcessDPIAware
     IsRectEmpty
     IsWindow
     IsWindowEnabled
     IsWindowVisible
     KillTimer
+    LoadAcceleratorsA
     LoadAcceleratorsW
     LoadBitmapA
     LoadBitmapW
@@ -140,8 +164,12 @@ EXPORTS
     MessageBoxExW
     MessageBoxW
     ModifyMenuW
+    MonitorFromPoint
+    MonitorFromRect
+    MonitorFromWindow
     MoveWindow
     OffsetRect
+    OpenClipboard
     PeekMessageA
     PeekMessageW
     PostMessageA
@@ -154,6 +182,10 @@ EXPORTS
     RegisterClassExA
     RegisterClassExW
     RegisterClassW
+    RegisterClipboardFormatA
+    RegisterClipboardFormatW
+    RegisterWindowMessageA
+    RegisterWindowMessageW
     ReleaseCapture
     ReleaseDC
     RemoveMenu
@@ -165,13 +197,16 @@ EXPORTS
     SendMessageW
     SetActiveWindow
     SetCapture
+    SetClipboardData
     SetCursor
     SetDlgItemInt
     SetDlgItemTextA
     SetDlgItemTextW
+    SetDoubleClickTime
     SetFocus
     SetForegroundWindow
     SetMenu
+    SetProcessDPIAware
     SetPropW
     SetRect
     SetRectEmpty
@@ -180,12 +215,14 @@ EXPORTS
     SetWindowLongPtrA
     SetWindowLongPtrW
     SetWindowLongW
+    SetWindowPlacement
     SetWindowPos
     SetWindowTextA
     SetWindowTextW
     ShowWindow
     TrackPopupMenu
     TrackPopupMenuEx
+    TranslateAcceleratorA
     TranslateAcceleratorW
     TranslateMessage
     UnionRect
@@ -194,6 +231,8 @@ EXPORTS
     UpdateWindow
     ValidateRect
     WaitMessage
+    WinHelpA
+    WinHelpW
     wsprintfA
     wsprintfW
     wvsprintfA

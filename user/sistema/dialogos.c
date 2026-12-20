@@ -171,7 +171,6 @@ static HWND create_dialog(HINSTANCE inst, const void *tpl, size_t size, HWND own
     }
     count = rd16(&r);
     short x = (short)rd16(&r), y = (short)rd16(&r), cx = (short)rd16(&r), cy = (short)rd16(&r);
-    (void)x; (void)y;
     WORD ord;
     const WCHAR *menu_name = rd_sz_or_ord(&r, &ord);
     WORD menu_ord = ord;
@@ -188,12 +187,23 @@ static HWND create_dialog(HINSTANCE inst, const void *tpl, size_t size, HWND own
     if (menu_ord != 0) menu = LoadMenuW(inst, MAKEINTRESOURCEW(menu_ord));
     else if (menu_name != NULL && menu_name[0] != 0) menu = LoadMenuW(inst, menu_name);
     RECT cr = { 0, 0, dlu_x(cx), dlu_y(cy) };
+    /* Un diálogo hijo (DS_CONTROL | WS_CHILD) va adentro de owner, en su lugar
+     * de la plantilla; los demás son ventanas propias. */
+    BOOL child = (style & WS_CHILD) && owner != NULL;
     DWORD wstyle = (style & ~(WS_VISIBLE | WS_CHILD)) | WS_CLIPCHILDREN;
-    if (!(wstyle & WS_POPUP) && !(wstyle & WS_CAPTION)) wstyle |= WS_CAPTION;
-    AdjustWindowRectEx(&cr, wstyle, menu != NULL, exstyle);
+    int px = CW_USEDEFAULT, py = CW_USEDEFAULT;
+    if (child) {
+        wstyle = (style & ~(WS_VISIBLE | WS_POPUP | WS_CAPTION | WS_BORDER)) | WS_CHILD;
+        px = dlu_x(x);
+        py = dlu_y(y);
+        menu = NULL;
+    } else {
+        if (!(wstyle & WS_POPUP) && !(wstyle & WS_CAPTION)) wstyle |= WS_CAPTION;
+        AdjustWindowRectEx(&cr, wstyle, menu != NULL, exstyle);
+    }
     struct dlg *d = alloc(sizeof(*d));
     if (d == NULL) return NULL;
-    HWND h = CreateWindowExW(exstyle, L"#32770", title != NULL ? title : L"", wstyle, CW_USEDEFAULT, CW_USEDEFAULT,
+    HWND h = CreateWindowExW(exstyle, L"#32770", title != NULL ? title : L"", wstyle, px, py,
                              cr.right - cr.left, cr.bottom - cr.top, owner, menu, inst, NULL);
     struct wnd *w = W(h);
     if (w == NULL) { release(d); return NULL; }
@@ -388,6 +398,8 @@ BOOL WINAPI CheckRadioButton(HWND h, int first, int last, int check) {
 
 struct list {
     int count, sel, top;
+    DWORD last_click;           /* Para el doble clic. */
+    int last_index;
     WCHAR **text;
     LPARAM *data;
     int cap;
@@ -539,6 +551,28 @@ static LRESULT CALLBACK listbox_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         int i = l->top + ((short)HIWORD(lp) - 2) / LIST_ITEM_H;
         if (i >= 0 && i < l->count && i != l->sel) {
             l->sel = i;
+            InvalidateRect(h, NULL, TRUE);
+            if (w->style & LBS_NOTIFY) notify(w, LBN_SELCHANGE);
+        }
+        DWORD now = GetTickCount();
+        if (i >= 0 && i < l->count && i == l->last_index && now - l->last_click <= GetDoubleClickTime()) {
+            l->last_click = 0;
+            if (w->style & LBS_NOTIFY) notify(w, LBN_DBLCLK);
+        } else {
+            l->last_click = now;
+            l->last_index = i;
+        }
+        return 0;
+    }
+    case WM_KEYDOWN: {
+        int to = l->sel;
+        if (wp == VK_UP) to = max(l->sel - 1, 0);
+        else if (wp == VK_DOWN) to = min(l->sel + 1, l->count - 1);
+        else if (wp == VK_HOME) to = 0;
+        else if (wp == VK_END) to = l->count - 1;
+        else return 0;
+        if (to != l->sel && to >= 0) {
+            l->sel = to;
             InvalidateRect(h, NULL, TRUE);
             if (w->style & LBS_NOTIFY) notify(w, LBN_SELCHANGE);
         }

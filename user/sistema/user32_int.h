@@ -96,4 +96,11 @@ int menu_count(HMENU m);
 /* dialogos.c */
 void dialogs_init(void);
 
+/* edicion.c */
+void edit_init(void);
+
+/* portapapeles.c */
+BOOL clipboard_set_text(HWND owner, LPCWSTR s, int n);
+WCHAR *clipboard_get_text(HWND owner);
+
 #endif

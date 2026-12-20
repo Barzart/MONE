@@ -5,3 +5,9 @@ EXPORTS
     SHGetFileInfoW
     ShellExecuteExW
     ShellExecuteW
+    DragAcceptFiles
+    DragFinish
+    DragQueryFileW
+    DragQueryPoint
+    ShellAboutA
+    ShellAboutW

@@ -44,7 +44,6 @@ static POINT cursor;
 
 static LRESULT CALLBACK button_proc(HWND, UINT, WPARAM, LPARAM);
 static LRESULT CALLBACK static_proc(HWND, UINT, WPARAM, LPARAM);
-static LRESULT CALLBACK edit_proc(HWND, UINT, WPARAM, LPARAM);
 
 void *alloc(size_t n) { return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, n); }
 void release(void *p) { if (p != NULL) HeapFree(GetProcessHeap(), 0, p); }
@@ -88,7 +87,7 @@ void mone_windows_init(void) {
     InitializeCriticalSection(&lock);
     register_builtin(L"Button", button_proc, CTRL_BUTTON);
     register_builtin(L"Static", static_proc, CTRL_STATIC);
-    register_builtin(L"Edit", edit_proc, CTRL_EDIT);
+    edit_init();
     menus_init();
     dialogs_init();
     struct mui_window info = { 0 };
@@ -367,8 +366,8 @@ void WINAPI PostQuitMessage(int code) {
 /* Llama al procedimiento de la ventana, convirtiendo el texto si la
  * ventana es de las "A" (ANSI) y quien llama usa "W", o al revés. */
 static LRESULT call_proc(struct wnd *w, WNDPROC proc, BOOL from_ansi, UINT msg, WPARAM wp, LPARAM lp) {
-    if (w->ansi != from_ansi && (msg == WM_SETTEXT || msg == WM_GETTEXT)) {
-        if (msg == WM_SETTEXT) {
+    if (w->ansi != from_ansi && (msg == WM_SETTEXT || msg == WM_GETTEXT || msg == EM_REPLACESEL)) {
+        if (msg != WM_GETTEXT) {
             if (from_ansi) {
                 WCHAR *t = a_to_w((LPCSTR)lp);
                 LRESULT r = CallWindowProcW(proc, w->handle, msg, wp, (LPARAM)t);
@@ -1180,11 +1179,27 @@ static LRESULT CALLBACK button_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             FillRect(dc, &r, control_brush(w, dc, WM_CTLCOLORSTATIC));
             int s = 14, top = (r.bottom - s) / 2;
             RECT box = { 0, top, s, top + s };
-            FillRect(dc, &box, GetSysColorBrush(COLOR_WINDOW));
-            FrameRect(dc, &box, GetSysColorBrush(focus == w ? COLOR_HIGHLIGHT : COLOR_BTNSHADOW));
-            if (w->checked) {
-                RECT in = { 3, top + 3, s - 3, top + s - 3 };
-                FillRect(dc, &in, GetSysColorBrush(COLOR_HIGHLIGHT));
+            COLORREF edge = GetSysColor(focus == w ? COLOR_HIGHLIGHT : COLOR_BTNSHADOW);
+            if (type == BS_RADIOBUTTON || type == BS_AUTORADIOBUTTON) { /* Redondo. */
+                HPEN pen = CreatePen(PS_SOLID, 1, edge);
+                HGDIOBJ old_pen = SelectObject(dc, pen);
+                HGDIOBJ old_brush = SelectObject(dc, GetSysColorBrush(COLOR_WINDOW));
+                Ellipse(dc, box.left, box.top, box.right, box.bottom);
+                if (w->checked) {
+                    SelectObject(dc, GetSysColorBrush(COLOR_HIGHLIGHT));
+                    SelectObject(dc, GetStockObject(NULL_PEN));
+                    Ellipse(dc, 4, top + 4, s - 4, top + s - 4);
+                }
+                SelectObject(dc, old_brush);
+                SelectObject(dc, old_pen);
+                DeleteObject(pen);
+            } else {
+                FillRect(dc, &box, GetSysColorBrush(COLOR_WINDOW));
+                FrameRect(dc, &box, GetSysColorBrush(focus == w ? COLOR_HIGHLIGHT : COLOR_BTNSHADOW));
+                if (w->checked) {
+                    RECT in = { 3, top + 3, s - 3, top + s - 3 };
+                    FillRect(dc, &in, GetSysColorBrush(COLOR_HIGHLIGHT));
+                }
             }
             RECT t = { s + 6, 0, r.right, r.bottom };
             SetTextColor(dc, GetSysColor(disabled ? COLOR_GRAYTEXT : COLOR_BTNTEXT));
@@ -1270,79 +1285,6 @@ static LRESULT CALLBACK static_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_SETTEXT: { LRESULT r = def_text(w, msg, wp, lp, FALSE); InvalidateRect(h, NULL, TRUE); return r; }
     case WM_NCHITTEST: return HTTRANSPARENT;
-    }
-    return DefWindowProcW(h, msg, wp, lp);
-}
-
-static LRESULT CALLBACK edit_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
-    struct wnd *w = W(h);
-    if (w == NULL) return 0;
-    switch (msg) {
-    case WM_PAINT: {
-        PAINTSTRUCT ps;
-        HDC dc = BeginPaint(h, &ps);
-        RECT r;
-        GetClientRect(h, &r);
-        FillRect(dc, &r, GetSysColorBrush(COLOR_WINDOW));
-        FrameRect(dc, &r, GetSysColorBrush(focus == w ? COLOR_HIGHLIGHT : COLOR_BTNSHADOW));
-        SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, GetSysColor((w->style & WS_DISABLED) ? COLOR_GRAYTEXT : COLOR_WINDOWTEXT));
-        int n = wlen(w->text);
-        WCHAR *shown = w->text;
-        WCHAR stars[256];
-        if (w->style & ES_PASSWORD) {
-            int k = min(n, 255);
-            for (int i = 0; i < k; i++) stars[i] = '*';
-            stars[k] = 0;
-            shown = stars;
-            n = k;
-        }
-        /* Si no cabe, se ve el final (donde se escribe). */
-        int room = r.right - r.left - 10, first = n, used = 0;
-        while (first > 0) {
-            int cw = MoneTextWidth(NULL, shown + first - 1, 1);
-            if (used + cw > room) break;
-            used += cw;
-            first--;
-        }
-        int ty = (r.bottom - 16) / 2, end = 5 + MoneTextWidth(NULL, shown + first, n - first);
-        TextOutW(dc, 5, ty, shown + first, n - first);
-        if (focus == w) {
-            RECT caret = { end, ty, end + 1, ty + 16 };
-            FillRect(dc, &caret, GetSysColorBrush(COLOR_WINDOWTEXT));
-        }
-        EndPaint(h, &ps);
-        return 0;
-    }
-    case WM_LBUTTONDOWN: SetFocus(h); return 0;
-    case WM_CHAR: {
-        if (w->style & (ES_READONLY | WS_DISABLED)) return 0;
-        int n = wlen(w->text);
-        if (wp == '\b') {
-            if (n == 0) return 0;
-            w->text[n - 1] = 0;
-        } else if (wp >= 0x20 && n < 32767) {
-            if ((w->style & ES_NUMBER) && (wp < '0' || wp > '9')) return 0;
-            WCHAR *t = alloc((size_t)(n + 2) * sizeof(WCHAR));
-            if (t == NULL) return 0;
-            CopyMemory(t, w->text, (size_t)n * sizeof(WCHAR));
-            t[n] = (WCHAR)wp;
-            release(w->text);
-            w->text = t;
-        } else {
-            return 0;
-        }
-        InvalidateRect(h, NULL, TRUE);
-        if (w->parent != NULL) wsend(w->parent, w->parent->ansi, WM_COMMAND, MAKEWPARAM(w->id, EN_CHANGE), (LPARAM)h);
-        return 0;
-    }
-    case WM_SETTEXT: {
-        LRESULT r = def_text(w, msg, wp, lp, FALSE);
-        InvalidateRect(h, NULL, TRUE);
-        return r;
-    }
-    case EM_SETLIMITTEXT: case EM_SETSEL: return 0;
-    case WM_GETDLGCODE: return DLGC_WANTCHARS;
     }
     return DefWindowProcW(h, msg, wp, lp);
 }
@@ -1490,8 +1432,29 @@ static struct wnd *hit(struct wnd *w, int x, int y) {
     return hit(found, x, y);
 }
 
+/* Teclas apretadas (bit 0x80) y alternadas (bit 1), para GetKeyState. */
+static BYTE keystate[256];
+
+static void set_mod(UINT vk, UINT left, BOOL on) {
+    BYTE v = on ? 0x80 : 0;
+    keystate[vk] = (BYTE)((keystate[vk] & 1) | v);
+    keystate[left] = (BYTE)((keystate[left] & 1) | v);
+}
+
+static void set_modifiers(ULONG mods) {
+    set_mod(VK_SHIFT, VK_LSHIFT, (mods & MUI_MOD_SHIFT) != 0);
+    set_mod(VK_CONTROL, VK_LCONTROL, (mods & MUI_MOD_CTRL) != 0);
+    set_mod(VK_MENU, VK_LMENU, (mods & (MUI_MOD_ALT | MUI_MOD_ALTGR)) != 0);
+    set_mod(VK_LWIN, VK_LWIN, (mods & MUI_MOD_MONE) != 0);
+}
+
 static WPARAM mk_keys(ULONG buttons) {
     WPARAM k = 0;
+    keystate[VK_LBUTTON] = (buttons & MUI_BUTTON_LEFT) ? 0x80 : 0;
+    keystate[VK_RBUTTON] = (buttons & MUI_BUTTON_RIGHT) ? 0x80 : 0;
+    keystate[VK_MBUTTON] = (buttons & MUI_BUTTON_MIDDLE) ? 0x80 : 0;
+    if (keystate[VK_SHIFT] & 0x80) k |= MK_SHIFT;
+    if (keystate[VK_CONTROL] & 0x80) k |= MK_CONTROL;
     if (buttons & MUI_BUTTON_LEFT) k |= MK_LBUTTON;
     if (buttons & MUI_BUTTON_RIGHT) k |= MK_RBUTTON;
     if (buttons & MUI_BUTTON_MIDDLE) k |= MK_MBUTTON;
@@ -1523,25 +1486,28 @@ static void translate(const struct mui_event *e) {
         post(t->handle, msg, mk_keys(e->buttons), lp);
         break;
     }
-    case MUI_EV_KEY: {
+    case MUI_EV_KEY: case MUI_EV_KEYUP: {
         struct wnd *t = focus != NULL && top_of(focus) == top ? focus : top;
-        post(t->handle, WM_KEYDOWN, e->code, 1);
-        post(t->handle, WM_KEYUP, e->code, (LPARAM)0xc0000001);
+        BOOL down = e->type == MUI_EV_KEY;
+        UINT vk = e->code & 0xff;
+        set_modifiers(e->buttons);
+        if (down) keystate[vk] = (BYTE)(0x80 | ((keystate[vk] & 1) ^ 1));
+        else keystate[vk] &= 1;
+        /* Alt (Opción) sin Ctrl: teclas "de sistema", como en Windows. */
+        BOOL sys = (e->buttons & MUI_MOD_ALT) && !(e->buttons & MUI_MOD_CTRL);
+        UINT msg = down ? (sys ? WM_SYSKEYDOWN : WM_KEYDOWN) : (sys || vk == VK_MENU ? WM_SYSKEYUP : WM_KEYUP);
+        LPARAM lp = down ? 1 : (LPARAM)0xc0000001;
+        if (sys) lp |= 1 << 29;
+        post(t->handle, msg, vk, lp);
         break;
     }
     case MUI_EV_CHAR: {
         struct wnd *t = focus != NULL && top_of(focus) == top ? focus : top;
         ULONG c = e->code;
-        if (c < 0x80 && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' ')) {
-            WPARAM vk = (c >= 'a' && c <= 'z') ? c - 32 : c;
-            post(t->handle, WM_KEYDOWN, vk, 1);
-        }
         if (c >= 0x10000) { /* Fuera del BMP: dos mitades, como en Windows. */
             c -= 0x10000;
             post(t->handle, WM_CHAR, 0xd800 + (c >> 10), 1);
             post(t->handle, WM_CHAR, 0xdc00 + (c & 0x3ff), 1);
-        } else if (e->code != '\b' && e->code != '\r' && e->code != '\t' && e->code != 0x1b) {
-            post(t->handle, WM_CHAR, c, 1);
         } else {
             post(t->handle, WM_CHAR, c, 1);
         }
@@ -1598,6 +1564,9 @@ static BOOL pump(DWORD wait) {
         }
         translate(&e);
         any = TRUE;
+        /* Una tecla a la vez: así GetKeyState dice lo que estaba apretado
+         * con esa tecla (Ctrl+S llega como Ctrl+S aunque Ctrl ya se soltó). */
+        if (e.type == MUI_EV_KEY || e.type == MUI_EV_KEYUP) return TRUE;
     }
 }
 
@@ -1667,7 +1636,15 @@ BOOL WINAPI WaitMessage(void) {
     return TRUE;
 }
 
-BOOL WINAPI TranslateMessage(const MSG *m) { (void)m; return FALSE; /* Las letras ya llegan como WM_CHAR. */ }
+/* Las letras ya llegan como WM_CHAR; aquí solo falta Ctrl + letra, que da
+ * el carácter de control (Ctrl+A = 1). Si un atajo (TranslateAccelerator)
+ * usó la tecla, el programa no llama a esto y no hay carácter. */
+BOOL WINAPI TranslateMessage(const MSG *m) {
+    if (m == NULL || m->message != WM_KEYDOWN) return FALSE;
+    if (!(keystate[VK_CONTROL] & 0x80) || (keystate[VK_MENU] & 0x80)) return FALSE;
+    if (m->wParam < 'A' || m->wParam > 'Z') return FALSE;
+    return post(m->hwnd, WM_CHAR, m->wParam - 'A' + 1, 1);
+}
 
 static LRESULT dispatch(const MSG *m, BOOL ansi) {
     if (m == NULL) return 0;
@@ -1687,11 +1664,18 @@ static LRESULT dispatch(const MSG *m, BOOL ansi) {
 
 LRESULT WINAPI DispatchMessageW(const MSG *m) { return dispatch(m, FALSE); }
 LRESULT WINAPI DispatchMessageA(const MSG *m) { return dispatch(m, TRUE); }
-int WINAPI TranslateAcceleratorW(HWND h, HACCEL a, LPMSG m) { (void)h; (void)a; (void)m; return 0; }
-HACCEL WINAPI LoadAcceleratorsW(HINSTANCE i, LPCWSTR n) { (void)i; (void)n; return NULL; }
 BOOL WINAPI GetCursorPos(LPPOINT p) { if (p == NULL) return FALSE; *p = cursor; return TRUE; }
-SHORT WINAPI GetKeyState(int vk) { (void)vk; return 0; }
-SHORT WINAPI GetAsyncKeyState(int vk) { (void)vk; return 0; }
+SHORT WINAPI GetKeyState(int vk) {
+    if (vk < 0 || vk > 255) return 0;
+    if (vk == VK_LBUTTON || vk == VK_RBUTTON || vk == VK_MBUTTON) return (SHORT)(keystate[vk] & 0x80 ? 0xff80 : 0);
+    return (SHORT)((keystate[vk] & 0x80 ? 0xff80 : 0) | (keystate[vk] & 1));
+}
+SHORT WINAPI GetAsyncKeyState(int vk) { return (SHORT)(GetKeyState(vk) & 0x8000); }
+BOOL WINAPI GetKeyboardState(PBYTE out) {
+    if (out == NULL) return FALSE;
+    for (int i = 0; i < 256; i++) out[i] = keystate[i];
+    return TRUE;
+}
 BOOL WINAPI MessageBeep(UINT type) { (void)type; return TRUE; }
 DWORD WINAPI GetMessagePos(void) { return MAKELONG(cursor.x, cursor.y); }
 LONG WINAPI GetMessageTime(void) { return (LONG)GetTickCount(); }

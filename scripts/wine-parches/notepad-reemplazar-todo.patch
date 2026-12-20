@@ -1,0 +1,36 @@
+diff --git a/programs/notepad/main.c b/programs/notepad/main.c
+index f4a4503..13551a1 100644
+--- a/programs/notepad/main.c
++++ b/programs/notepad/main.c
+@@ -462,6 +462,8 @@ static void NOTEPAD_DoReplaceAll(FINDREPLACEW *fr)
+     int len = lstrlenW(fr->lpstrFindWhat);
+     int fileLen;
+     SIZE_T pos;
++    DWORD end = 0;
++    LPWSTR found;
+ 
+     SendMessageW(Globals.hEdit, EM_SETSEL, 0, 0);
+     while(TRUE){
+@@ -470,16 +472,17 @@ static void NOTEPAD_DoReplaceAll(FINDREPLACEW *fr)
+         if (!content) return;
+         GetWindowTextW(Globals.hEdit, content, fileLen);
+ 
+-        SendMessageW(Globals.hEdit, EM_GETSEL, 0, (LPARAM)&pos);
++        SendMessageW(Globals.hEdit, EM_GETSEL, 0, (LPARAM)&end);
++        pos = end;
+         switch (fr->Flags & (FR_DOWN|FR_MATCHCASE))
+         {
+             case FR_DOWN:
+-                pos = StrStrIW(content+pos, fr->lpstrFindWhat) - content;
+-                if (pos == -(SIZE_T)content) pos = ~(SIZE_T)0;
++                found = StrStrIW(content+pos, fr->lpstrFindWhat);
++                pos = found ? found - content : ~(SIZE_T)0;
+                 break;
+             case FR_DOWN|FR_MATCHCASE:
+-                pos = StrStrW(content+pos, fr->lpstrFindWhat) - content;
+-                if (pos == -(SIZE_T)content) pos = ~(SIZE_T)0;
++                found = StrStrW(content+pos, fr->lpstrFindWhat);
++                pos = found ? found - content : ~(SIZE_T)0;
+                 break;
+             default:    /* shouldn't happen */
+                 return;
