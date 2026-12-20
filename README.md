@@ -169,7 +169,16 @@ El plan completo (arquitectura, etapas, herramientas, licencia y comparación co
   - La memoria del kernel (páginas y montículo) tiene candado: un cambio de hilo justo a la mitad ya no puede entregar la misma memoria dos veces. También deja todo listo para usar varios procesadores.
   - Sigue pendiente para más adelante: que varios hilos de un mismo programa de Windows hagan llamadas al kernel a la vez (hoy van de a una por programa, que es más seguro pero más lento).
 
-Siguiente según el plan: más programas de Windows y, al final, MONE 0.1 en USB.
+- **Red, parte 1: cable, dirección IP y ping.** MONE se conecta a la red por cable.
+  - Controlador para las tarjetas Intel PRO/1000 (**e1000**: la 82540EM que traen QEMU, VirtualBox y VMware, y otras de PC de escritorio) y **e1000e** (82574L y 82583V).
+  - Pila de red propia: Ethernet, ARP, IPv4, ICMP (ping) y UDP.
+  - **DHCP**: al conectar el cable, MONE pide una dirección al enrutador de casa y aprende la puerta de enlace y los servidores DNS. A mitad del préstamo lo renueva solo.
+  - Comandos nuevos: `red` (tarjetas, dirección IP, DNS y paquetes) y `ping <ip>`.
+  - Seguridad: todo lo que llega de la red se trata como hostil. Se miden las cabeceras antes de leerlas, se comprueban las sumas de control, se descartan los fragmentos IP, los paquetes que fingen venir de MONE y los ecos a la difusión, se limitan las respuestas de ping (50 por segundo) y la tabla ARP no deja que una respuesta falsa cambie la dirección del enrutador (contra el "envenenamiento de ARP").
+  - La prueba automática usa la e1000 y la e1000e: obtiene la dirección por DHCP y hace ping a la puerta de enlace. Otra prueba conecta MONE a un enrutador falso (`scripts/red-hostil.py`) que le manda ofertas DHCP falsas, paquetes rotos, una inundación de pings y respuestas ARP falsas: MONE debe aguantar todo y seguir funcionando.
+  - Siguiente: DNS (nombres como `ejemplo.com`) y TCP, después Winsock para los programas de Windows, más tarjetas (virtio-net, Realtek) y wifi.
+
+Siguiente según el plan: la red (DNS y TCP), más programas de Windows y, al final, MONE 0.1 en USB.
 
 ## Compilar y probar
 
@@ -189,7 +198,7 @@ make           # compila el kernel y crea build/mone.iso
 make disks     # crea discos de prueba FAT32 (MBR y GPT) y NTFS en build/ (NTFS usa sudo y ntfs-3g)
 make run-bios  # arranca en QEMU con BIOS
 make run-uefi  # arranca en QEMU con UEFI
-make test      # arranca con BIOS, UEFI y 4 CPU/4 GiB; prueba procesos, teclado, consola, discos SATA y NVMe, FAT y NTFS, programas .exe, cmd y 7-Zip
+make test      # arranca con BIOS, UEFI y 4 CPU/4 GiB; prueba procesos, teclado, consola, discos SATA y NVMe, FAT y NTFS, programas .exe, cmd, 7-Zip y la red
 ```
 
 La ISO `build/mone.iso` también se puede grabar en un USB para probar en una PC real, y abre la consola de comandos de MONE. El teclado usa la distribución latinoamericana (ñ, tildes y AltGr).

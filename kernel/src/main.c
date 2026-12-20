@@ -3,7 +3,7 @@
  *
  * Orden de arranque: consola, tablas del procesador (GDT e IDT), memoria
  * física, tablas de páginas propias, montículo, ACPI, APIC, planificador,
- * llamadas al sistema, temporizador, teclado, bus PCI, discos y archivos.
+ * llamadas al sistema, temporizador, teclado, bus PCI, discos, archivos y red.
  * Después se prueban varios programas a la vez y se abre la consola.
  */
 #include <stdbool.h>
@@ -23,6 +23,7 @@
 #include "interrupts.h"
 #include "keyboard.h"
 #include "mouse.h"
+#include "net.h"
 #include "pci.h"
 #include "pmm.h"
 #include "random.h"
@@ -254,6 +255,7 @@ __attribute__((no_stack_protector)) void kmain(void) {
     } else {
         kprintf("Archivos: no hay ningun volumen FAT ni NTFS\n");
     }
+    net_init();
     users_init();
     kprintf("MONE: arranque completo\n");
 
