@@ -41,6 +41,11 @@ struct process {
     /* Usuario dueño del programa: el de quien lo abrió (otro programa o la
      * consola). Decide qué carpetas puede tocar (vfs.c). */
     struct identity user;
+    /* App aislada: solo lee /sistema y app_dir (su carpeta), y solo escribe
+     * en la carpeta de su usuario y en /temp (vfs_access). Sus hijos también
+     * quedan aislados. */
+    bool isolated;
+    char app_dir[96];
     struct thread *thread;
     struct vfs_file *files[PROCESS_MAX_FILES]; /* Archivos abiertos. */
     /* Programas de Windows (ver nt.h). */

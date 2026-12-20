@@ -26,10 +26,12 @@ hace público y, si quieres, aparece tu nombre como quien lo encontró.
 - Usuarios con contraseña (PBKDF2-SHA-256, 200 000 vueltas): cada uno solo
   entra en su carpeta, y solo los administradores instalan programas.
 - Cada programa tiene su propia memoria, y solo puede tocar sus propias ventanas.
+- Apps aisladas (`aislado <programa>`): solo ven su carpeta, `/sistema` y la
+  carpeta del usuario.
 
-Todavía no hay aislamiento de apps ni cifrado del disco: quien saca el disco
-y lo lee en otra PC ve los archivos. Vienen más adelante (ver el plan). MONE es un proyecto joven: no lo uses todavía para
-datos importantes.
+Todavía no hay cifrado del disco: quien saca el disco y lo lee en otra PC ve
+los archivos. Viene más adelante (ver el plan). MONE es un proyecto joven: no
+lo uses todavía para datos importantes.
 
 ## English
 
@@ -56,6 +58,9 @@ becomes public and, if you want, you are credited as the finder.
 - Users with passwords (PBKDF2-SHA-256, 200,000 rounds): each one can only
   enter their own folder, and only administrators install programs.
 - Each program has its own memory and can only touch its own windows.
+- Isolated apps (`aislado <program>`): they only see their folder, `/sistema`
+  and the user's folder.
 
-There is no app isolation or disk encryption yet: anyone who takes the disk
-out and reads it on another PC sees the files. They come later (see the plan). MONE is a young project: do not use it for important data yet.
+There is no disk encryption yet: anyone who takes the disk out and reads it on
+another PC sees the files. It comes later (see the plan). MONE is a young
+project: do not use it for important data yet.

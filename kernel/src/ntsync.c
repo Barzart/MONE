@@ -2,9 +2,10 @@
 /* Sincronización para los programas de Windows: eventos, mutex, semáforos,
  * esperas y pausas.
  *
- * Las esperas son sencillas: se comprueba el estado y, si hay que esperar,
- * el hilo duerme un pulso del reloj y vuelve a mirar. Más adelante se
- * cambiará por colas de espera. */
+ * Esperas: se mira el estado y, si hay que esperar, el hilo duerme hasta
+ * que algo cambia (nt_wake_waiters lo despierta) o se cumple el plazo. Por
+ * seguridad vuelve a mirar al menos cada WAIT_SLICE_MS, y así también
+ * atiende enseguida un pedido de terminar. Antes se miraba cada 10 ms. */
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -18,6 +19,25 @@
 #include "usercopy.h"
 
 #define STATUS_ALERTED          0x00000101u
+#define WAIT_SLICE_MS           100
+
+/* Duerme hasta el plazo (como mucho WAIT_SLICE_MS) o hasta un aviso
+ * (alertable: también NtAlertThreadByThreadId). */
+static void wait_sleep(uint64_t deadline, bool alertable) {
+    struct thread *t = thread_current();
+    uint64_t now = timer_ticks();
+    uint64_t ticks = deadline > now ? deadline - now : 1;
+    uint64_t max_ticks = WAIT_SLICE_MS * TIMER_HZ / 1000;
+    if (ticks > max_ticks) ticks = max_ticks;
+    uint64_t ms = ticks * 1000 / TIMER_HZ;
+    if (ms == 0) ms = 1;
+    static volatile bool never;
+    struct process *p = process_current();
+    bool held = p->nt_owner == t;
+    if (held) nt_unlock(p);
+    thread_sleep_unless(ms, &t->nt_wake_pending, alertable ? &t->nt_alerted : &never);
+    if (held) nt_lock(p);
+}
 #define STATUS_NO_YIELD         0x40000024u
 #define MAX_WAIT_OBJECTS        64
 
@@ -31,7 +51,11 @@ struct nt_mutant {
     struct ntobj obj;
     struct thread *owner;
     uint32_t count;
+    bool abandoned;            /* Su dueño terminó sin soltarlo. */
+    struct nt_mutant *next;    /* Lista de todos los mutex (ver nt_mutants_abandon). */
 };
+
+static struct nt_mutant *mutants;
 
 struct nt_semaphore {
     struct ntobj obj;
@@ -59,6 +83,45 @@ static void mutant_consume(struct ntobj *o, struct thread *t) {
     struct nt_mutant *m = (struct nt_mutant *)o;
     m->owner = t;
     m->count++;
+}
+
+/* Lo que devuelve una espera que tomó objs[i]: si era un mutex abandonado,
+ * avisa con STATUS_ABANDONED_WAIT_0 (como Windows) y deja de estarlo. */
+static ntstatus took(struct ntobj *o, uint32_t i) {
+    if (o->type == NT_MUTANT && ((struct nt_mutant *)o)->abandoned) {
+        ((struct nt_mutant *)o)->abandoned = false;
+        return STATUS_ABANDONED_WAIT_0 + i;
+    }
+    return STATUS_WAIT_0 + i;
+}
+
+static void mutant_destroy(struct ntobj *o) {
+    struct nt_mutant *m = (struct nt_mutant *)o;
+    uint64_t flags;
+    __asm__ volatile ("pushfq; popq %0; cli" : "=r"(flags) : : "memory");
+    for (struct nt_mutant **link = &mutants; *link != NULL; link = &(*link)->next) {
+        if (*link == m) { *link = m->next; break; }
+    }
+    if (flags & 0x200) __asm__ volatile ("sti");
+    kfree(m);
+}
+
+/* Un hilo termina: los mutex que tenía quedan libres y "abandonados". Antes
+ * quedaban con un puntero al hilo ya liberado. */
+void nt_mutants_abandon(struct thread *t) {
+    bool any = false;
+    uint64_t flags;
+    __asm__ volatile ("pushfq; popq %0; cli" : "=r"(flags) : : "memory");
+    for (struct nt_mutant *m = mutants; m != NULL; m = m->next) {
+        if (m->owner == t) {
+            m->owner = NULL;
+            m->count = 0;
+            m->abandoned = true;
+            any = true;
+        }
+    }
+    if (flags & 0x200) __asm__ volatile ("sti");
+    if (any) nt_wake_waiters(NULL);
 }
 
 static bool semaphore_signaled(struct ntobj *o, struct thread *t) {
@@ -105,18 +168,23 @@ static bool read_deadline(uint64_t ptr, uint64_t *deadline) {
 static ntstatus wait_objects(struct ntobj **objs, uint32_t count, bool all, uint64_t deadline, bool alertable) {
     struct thread *t = thread_current();
     for (;;) {
+        t->nt_wake_pending = false;
         if (all) {
             bool ok = true;
             for (uint32_t i = 0; i < count && ok; i++) ok = is_signaled(objs[i], t);
             if (ok) {
-                for (uint32_t i = 0; i < count; i++) consume(objs[i], t);
-                return STATUS_WAIT_0;
+                ntstatus st = STATUS_WAIT_0;
+                for (uint32_t i = 0; i < count; i++) {
+                    consume(objs[i], t);
+                    if (took(objs[i], 0) != STATUS_WAIT_0) st = STATUS_ABANDONED_WAIT_0;
+                }
+                return st;
             }
         } else {
             for (uint32_t i = 0; i < count; i++) {
                 if (is_signaled(objs[i], t)) {
                     consume(objs[i], t);
-                    return STATUS_WAIT_0 + i;
+                    return took(objs[i], i);
                 }
             }
         }
@@ -126,7 +194,7 @@ static ntstatus wait_objects(struct ntobj **objs, uint32_t count, bool all, uint
         }
         if (timer_ticks() >= deadline) return STATUS_TIMEOUT;
         if (t->kill_pending) return STATUS_THREAD_IS_TERMINATING;
-        nt_sleep_ms(1000 / TIMER_HZ);
+        wait_sleep(deadline, alertable);
     }
 }
 
@@ -200,7 +268,8 @@ ntstatus nt_NtDelayExecution(struct interrupt_frame *f, const uint64_t *a) {
             return STATUS_USER_APC;
         }
         if (t->kill_pending) return STATUS_THREAD_IS_TERMINATING;
-        nt_sleep_ms(1000 / TIMER_HZ);
+        t->nt_wake_pending = false; /* Una pausa no espera objetos: solo el plazo o un aviso. */
+        wait_sleep(deadline, (uint8_t)a[0] != 0);
     }
     return STATUS_SUCCESS;
 }
@@ -242,9 +311,14 @@ ntstatus nt_NtOpenEvent(struct interrupt_frame *f, const uint64_t *a) {
 /* Algo pasó a tener señal: los hilos del proceso que duermen esperando lo
  * comprueban ya, en vez de en su siguiente vuelta. */
 void nt_wake_waiters(struct process *p) {
+    /* Todos los programas: un hijo que termina o un objeto con nombre
+     * despierta también a hilos de otro proceso. */
+    (void)p;
     uint64_t flags = sched_lock();
     for (struct thread *t = sched_threads(); t != NULL; t = t->next) {
-        if (t->process == p && t->state == THREAD_SLEEPING) thread_wake(t);
+        if (t->process == NULL || !t->process->windows) continue;
+        t->nt_wake_pending = true;
+        if (t->state == THREAD_SLEEPING) thread_wake(t);
     }
     sched_unlock(flags);
 }
@@ -301,13 +375,18 @@ ntstatus nt_NtCreateMutant(struct interrupt_frame *f, const uint64_t *a) {
     (void)f;
     struct nt_mutant *m = kzalloc(sizeof(*m));
     if (m == NULL) return STATUS_NO_MEMORY;
-    ntobj_init(&m->obj, NT_MUTANT, NULL);
+    ntobj_init(&m->obj, NT_MUTANT, mutant_destroy);
     m->obj.signaled = mutant_signaled;
     m->obj.consume = mutant_consume;
     if ((uint8_t)a[3]) {
         m->owner = thread_current();
         m->count = 1;
     }
+    uint64_t flags;
+    __asm__ volatile ("pushfq; popq %0; cli" : "=r"(flags) : : "memory");
+    m->next = mutants;
+    mutants = m;
+    if (flags & 0x200) __asm__ volatile ("sti");
     return create_object(&m->obj, a[0]);
 }
 
@@ -384,7 +463,8 @@ ntstatus nt_NtWaitForAlertByThreadId(struct interrupt_frame *f, const uint64_t *
         }
         if (timer_ticks() >= deadline) return STATUS_TIMEOUT;
         if (t->kill_pending) return STATUS_THREAD_IS_TERMINATING;
-        nt_sleep_ms(1000 / TIMER_HZ);
+        t->nt_wake_pending = false;
+        wait_sleep(deadline, true);
     }
 }
 

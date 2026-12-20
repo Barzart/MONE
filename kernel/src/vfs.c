@@ -11,6 +11,7 @@
 #include "utf8.h"
 #include "vfs.h"
 #include "users.h"
+#include "process.h"
 
 void *memcpy(void *dest, const void *src, size_t n);
 void *memset(void *dest, int c, size_t n);
@@ -383,29 +384,15 @@ bool vfs_space(const char *path, uint64_t *total, int64_t *free) {
     return true;
 }
 
-/* Copia un trozo de ruta como lo compara FAT: en minúsculas y sin puntos
- * ni espacios al final ("SISTEMA.", "sistema "). */
-static void fold_name(const char *s, size_t n, char *out, size_t size) {
-    while (n > 0 && (s[n - 1] == '.' || s[n - 1] == ' ')) n--;
-    size_t i = 0;
-    for (; i < n && i + 1 < size; i++) {
-        char c = s[i];
-        out[i] = c >= 'A' && c <= 'Z' ? (char)(c - 'A' + 'a') : c;
-    }
-    out[i] = '\0';
-    if (n >= size) out[0] = '\x01'; /* Demasiado largo: no coincide con nada. */
-}
-
-/* Primeros dos trozos de la ruta ya resueltos "." y ".." (como lo haría el
- * disco), para que "/programas/../sistema" no esquive las reglas. Devuelve
- * cuántos trozos tiene la ruta. */
-static int path_head(const char *path, char first[32], char second[32]) {
-    /* Pila de los trozos (solo importan los dos primeros). */
-    const char *start[2] = { NULL, NULL };
-    size_t len[2] = { 0, 0 };
+/* Escribe en out la ruta como la entiende el disco: trozos separados por
+ * "/", "." y ".." ya resueltos, en minúsculas y sin puntos ni espacios al
+ * final de cada trozo ("SISTEMA." es "sistema"). Así "/programas/../Sistema"
+ * no esquiva las reglas. Devuelve cuántos trozos tiene, o -1 si no cabe. */
+int vfs_normalize(const char *path, char *out, size_t size) {
+    size_t len = 0;
     int depth = 0;
     const char *p = path;
-    first[0] = second[0] = '\0';
+    if (size < 2) return -1;
     while (*p != '\0') {
         while (*p == '/' || *p == '\\') p++;
         const char *s = p;
@@ -413,28 +400,50 @@ static int path_head(const char *path, char first[32], char second[32]) {
         size_t n = (size_t)(p - s);
         if (n == 0 || (n == 1 && s[0] == '.')) continue;
         if (n == 2 && s[0] == '.' && s[1] == '.') {
-            if (depth > 0) depth--;
+            if (depth > 0) {
+                depth--;
+                while (len > 0 && out[len - 1] != '/') len--;
+                if (len > 0) len--; /* Quita la "/" del trozo. */
+            }
             continue;
         }
-        if (depth < 2) {
-            start[depth] = s;
-            len[depth] = n;
+        while (n > 0 && (s[n - 1] == '.' || s[n - 1] == ' ')) n--;
+        if (len + 1 + n + 1 > size) return -1;
+        out[len++] = '/';
+        for (size_t i = 0; i < n; i++) {
+            char c = s[i];
+            out[len++] = c >= 'A' && c <= 'Z' ? (char)(c - 'A' + 'a') : c;
         }
         depth++;
     }
-    if (depth >= 1) fold_name(start[0], len[0], first, 32);
-    if (depth >= 2) fold_name(start[1], len[1], second, 32);
+    if (len == 0) out[len++] = '/';
+    out[len] = '\0';
     return depth;
 }
 
-static bool same(const char *a, const char *b) {
-    while (*a != '\0' && *a == *b) { a++; b++; }
-    return *a == *b;
+/* ¿norm (normalizada) es dir o está dentro de dir? */
+static bool inside(const char *norm, const char *dir) {
+    size_t i = 0;
+    while (dir[i] != '\0' && norm[i] == dir[i]) i++;
+    return dir[i] == '\0' && (norm[i] == '\0' || norm[i] == '/');
 }
 
 bool vfs_is_system_path(const char *path) {
-    char first[32], second[32];
-    return path_head(path, first, second) >= 1 && same(first, "sistema");
+    char norm[VFS_PATH_MAX];
+    return vfs_normalize(path, norm, sizeof(norm)) < 0 || inside(norm, "/sistema");
+}
+
+/* Reglas para un programa aislado: solo ve lo indispensable. */
+static int isolated_access(const struct process *p, const char *norm, int depth, bool write) {
+    char home[VFS_PATH_MAX];
+    users_home(p->user.name, home, sizeof(home));
+    if (p->user.name[0] != '\0' && inside(norm, home)) return FAT_OK;   /* Su carpeta personal. */
+    if (inside(norm, "/temp")) return FAT_OK;                           /* Archivos temporales. */
+    if (write) return FAT_ERR_DENIED;
+    if (depth == 0 || inside(norm, "/sistema")) return FAT_OK;          /* La raíz y las DLL. */
+    if (p->app_dir[0] != '\0' && inside(norm, p->app_dir)) return FAT_OK; /* Su propia carpeta. */
+    if (depth == 1 && (inside(norm, "/usuarios") || inside(norm, "/temp"))) return FAT_OK;
+    return FAT_ERR_DENIED;
 }
 
 /* Quién puede tocar qué (etapa 7b):
@@ -442,24 +451,32 @@ bool vfs_is_system_path(const char *path) {
  *  - /configuracion (la lista de usuarios): solo el kernel.
  *  - /usuarios/<nombre>: solo ese usuario y los administradores.
  *  - /usuarios y /programas: todos leen, solo los administradores cambian.
- *  - El resto del disco: todos. */
+ *  - El resto del disco: todos.
+ *  - Un programa aislado, además, solo lee /sistema y su propia carpeta, y
+ *    solo escribe en la carpeta de su usuario y en /temp. */
 int vfs_access(const char *path, bool write) {
     if (users_system_active()) return FAT_OK;
+    char norm[VFS_PATH_MAX];
+    int depth = vfs_normalize(path, norm, sizeof(norm));
+    if (depth < 0) return FAT_ERR_BAD_NAME;
+    if (inside(norm, "/sistema") && write) return FAT_ERR_PROTECTED;
+    if (inside(norm, "/configuracion")) return FAT_ERR_DENIED;
+    struct process *p = process_current();
+    if (p != NULL && p->isolated) {
+        int err = isolated_access(p, norm, depth, write);
+        if (err != FAT_OK) return err;
+    }
     const struct identity *who = users_current();
-    char first[32], second[32];
-    int depth = path_head(path, first, second);
-    if (depth == 0) return FAT_OK;
-    if (same(first, "sistema")) return write ? FAT_ERR_PROTECTED : FAT_OK;
-    if (same(first, "configuracion")) return FAT_ERR_DENIED;
-    if (same(first, "usuarios")) {
+    if (inside(norm, "/usuarios")) {
         if (who->admin) return FAT_OK;
-        if (depth >= 2 && who->name[0] != '\0' && same(second, who->name)
-         && (depth >= 3 || !write)) {
+        char home[VFS_PATH_MAX];
+        users_home(who->name, home, sizeof(home));
+        if (who->name[0] != '\0' && inside(norm, home) && (depth >= 3 || !write)) {
             return FAT_OK; /* Su carpeta (pero no borrarla ni renombrarla). */
         }
         return depth == 1 && !write ? FAT_OK : FAT_ERR_DENIED;
     }
-    if (same(first, "programas") && write && !who->admin) return FAT_ERR_DENIED;
+    if (inside(norm, "/programas") && write && !who->admin) return FAT_ERR_DENIED;
     return FAT_OK;
 }
 

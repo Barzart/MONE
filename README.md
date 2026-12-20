@@ -153,7 +153,23 @@ El plan completo (arquitectura, etapas, herramientas, licencia y comparación co
   - Comandos nuevos: `quien`, `usuarios`, `usuario-nuevo <nombre> [admin]`, `borrar-usuario <nombre>`, `contrasena` y `salir`.
   - La prueba automática crea el administrador, crea a "ana", prueba una contraseña equivocada, entra como ana y comprueba que no puede leer la lista de usuarios (ni con `cmd.exe`), ni entrar en la carpeta de otro, ni instalar programas.
 
-Siguiente según el plan: el resto de la etapa 7b (aislar las apps) y, al final, MONE 0.1 en USB.
+- **Etapa 7b, parte 3: apps aisladas.**
+  - `aislado <programa>` abre un programa en una "caja": solo puede leer `/sistema` y su propia carpeta (por ejemplo `/programas/7-Zip`), y solo puede escribir en tu carpeta personal y en `/temp`. No ve tus otros archivos, ni los de otros usuarios, ni el resto del disco.
+  - Los programas que abra un programa aislado también quedan aislados.
+  - En el registro de Windows, una app aislada solo cambia la parte del usuario (`HKEY_CURRENT_USER`), no la de la máquina que comparten todos los programas.
+  - Los programas ya estaban separados entre sí: cada uno tiene su memoria y solo puede abrir sus propios procesos hijos.
+  - `ps` muestra de qué usuario es cada programa y si está aislado.
+  - La prueba automática abre `cmd.exe` aislado y comprueba que no puede leer un archivo de la raíz ni escribir allí, pero sí en la carpeta del usuario.
+
+- **Etapa 7b, parte 4: pendientes de seguridad y estabilidad.**
+  - El portapapeles: una app aislada solo lo lee cuando su ventana está al frente (cuando tú pegas en ella), así no puede espiar lo que copias en otros programas.
+  - Una ventana sin marco grande (más de un cuarto de la pantalla) aparece en el muelle y se puede esconder: un programa ya no puede tapar el escritorio con una ventana que no se quita.
+  - Las esperas de los programas de Windows ya no miran cada 10 ms: el hilo duerme hasta que algo cambia (un evento, un mutex, un hijo que termina) o se cumple el plazo. Gasta menos procesador y responde enseguida.
+  - Un mutex cuyo hilo dueño termina queda libre y "abandonado", como en Windows. Antes guardaba un puntero a un hilo ya borrado.
+  - La memoria del kernel (páginas y montículo) tiene candado: un cambio de hilo justo a la mitad ya no puede entregar la misma memoria dos veces. También deja todo listo para usar varios procesadores.
+  - Sigue pendiente para más adelante: que varios hilos de un mismo programa de Windows hagan llamadas al kernel a la vez (hoy van de a una por programa, que es más seguro pero más lento).
+
+Siguiente según el plan: más programas de Windows y, al final, MONE 0.1 en USB.
 
 ## Compilar y probar
 

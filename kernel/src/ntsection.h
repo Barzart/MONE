@@ -78,6 +78,8 @@ struct nt_thread {
 
 /* Lee el archivo del handle para una sección. */
 void nt_wake_waiters(struct process *p);
+/* El hilo t termina: suelta sus mutex (quedan "abandonados"). */
+void nt_mutants_abandon(struct thread *t);
 
 ntstatus nt_file_section_data(struct process *p, uint64_t file_handle, struct nt_section *s);
 ntstatus nt_map_section(struct process *p, struct nt_section *s, uint64_t *base, uint64_t offset,

@@ -253,6 +253,21 @@ void thread_sleep_ms(uint64_t ms) {
     irq_restore(flags);
 }
 
+void thread_sleep_unless(uint64_t ms, volatile bool *a, volatile bool *b) {
+    uint64_t flags = irq_save();
+    if (*a || *b) {
+        irq_restore(flags);
+        return;
+    }
+    current->wake_tick = ticks_now + (ms * TIMER_HZ + 999) / 1000;
+    if (current->wake_tick == ticks_now) {
+        current->wake_tick++;
+    }
+    current->state = THREAD_SLEEPING;
+    schedule();
+    irq_restore(flags);
+}
+
 void thread_exit(void) {
     cpu_disable_interrupts();
     current->state = THREAD_DEAD;
