@@ -6,18 +6,12 @@
 #define WINUSERAPI
 #include <windows.h>
 #include "gdi_mone.h"
-#include "moneui.h"
+#include "user32_int.h"
 
 #define MAX_WINDOWS  1024
 #define MAX_CLASSES  64
 #define QUEUE_SIZE   512
 #define MAX_TIMERS   64
-#define WND_MAGIC    0x574e444du
-/* Marco de una ventana de Windows 10 (lo que suman AdjustWindowRect y
- * CreateWindow alrededor del área de adentro). */
-#define FRAME_X      8
-#define FRAME_TOP    31
-#define FRAME_BOTTOM 8
 
 int mone_msgbox_console(LPCWSTR text, LPCWSTR caption);
 
@@ -32,52 +26,8 @@ __asm__(".text\n"
         "    movl $0x7f00, %eax\n"
         "    syscall\n"
         "    ret\n");
-LONG mone_ui(ULONG code, ULONG_PTR arg);
 
 /* ---- Datos ---- */
-
-enum control { CTRL_NONE, CTRL_BUTTON, CTRL_STATIC, CTRL_EDIT };
-
-struct wclass {
-    BOOL used;
-    ATOM atom;
-    WCHAR name[64];
-    WNDPROC proc;
-    BOOL ansi;
-    UINT style;
-    int extra;
-    HINSTANCE inst;
-    HBRUSH background;
-    HCURSOR cursor;
-    HICON icon;
-    enum control control;
-};
-
-struct wnd {
-    DWORD magic;
-    HWND handle;
-    struct wclass *cls;
-    WNDPROC proc;
-    BOOL ansi;
-    WCHAR *text;
-    DWORD style, exstyle;
-    struct wnd *parent, *child, *next; /* Hijas en orden de creación. */
-    struct wnd *owner;
-    RECT rect;                  /* Área de adentro: en la pantalla (principal) o en la madre. */
-    LONG_PTR id, userdata;
-    HINSTANCE inst;
-    HFONT font;
-    BYTE *extra;
-    /* Solo las principales: */
-    ULONG kid;
-    DWORD *bits;
-    int bw, bh;
-    BOOL invalid, erase;
-    RECT dirty;
-    /* Controles: */
-    BOOL pressed, checked;
-    BOOL destroying;
-};
 
 static struct wclass classes[MAX_CLASSES];
 static struct wnd *handles[MAX_WINDOWS];
@@ -96,23 +46,23 @@ static LRESULT CALLBACK button_proc(HWND, UINT, WPARAM, LPARAM);
 static LRESULT CALLBACK static_proc(HWND, UINT, WPARAM, LPARAM);
 static LRESULT CALLBACK edit_proc(HWND, UINT, WPARAM, LPARAM);
 
-static void *alloc(size_t n) { return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, n); }
-static void release(void *p) { if (p != NULL) HeapFree(GetProcessHeap(), 0, p); }
+void *alloc(size_t n) { return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, n); }
+void release(void *p) { if (p != NULL) HeapFree(GetProcessHeap(), 0, p); }
 
-static int wlen(LPCWSTR s) { int n = 0; if (s != NULL) while (s[n] != 0) n++; return n; }
+int wlen(LPCWSTR s) { int n = 0; if (s != NULL) while (s[n] != 0) n++; return n; }
 
 static BOOL same_name(LPCWSTR a, LPCWSTR b) {
     return CompareStringOrdinal(a, -1, b, -1, TRUE) == CSTR_EQUAL;
 }
 
-static WCHAR *dup_w(LPCWSTR s) {
+WCHAR *dup_w(LPCWSTR s) {
     int n = wlen(s);
     WCHAR *d = alloc((size_t)(n + 1) * sizeof(WCHAR));
     if (d != NULL && n > 0) CopyMemory(d, s, (size_t)n * sizeof(WCHAR));
     return d;
 }
 
-static WCHAR *a_to_w(LPCSTR s) {
+WCHAR *a_to_w(LPCSTR s) {
     if (s == NULL) return NULL;
     int n = MultiByteToWideChar(CP_ACP, 0, s, -1, NULL, 0);
     WCHAR *d = alloc((size_t)(n + 1) * sizeof(WCHAR));
@@ -120,7 +70,7 @@ static WCHAR *a_to_w(LPCSTR s) {
     return d;
 }
 
-static void register_builtin(LPCWSTR name, WNDPROC proc, enum control c) {
+void register_builtin(LPCWSTR name, WNDPROC proc, enum control c) {
     for (int i = 0; i < MAX_CLASSES; i++) {
         if (classes[i].used) continue;
         classes[i].used = TRUE;
@@ -139,6 +89,8 @@ void mone_windows_init(void) {
     register_builtin(L"Button", button_proc, CTRL_BUTTON);
     register_builtin(L"Static", static_proc, CTRL_STATIC);
     register_builtin(L"Edit", edit_proc, CTRL_EDIT);
+    menus_init();
+    dialogs_init();
     struct mui_window info = { 0 };
     if (mone_ui(MUI_INFO, (ULONG_PTR)&info) == 0) {
         screen_w = info.w;
@@ -146,7 +98,7 @@ void mone_windows_init(void) {
     }
 }
 
-static struct wnd *W(HWND h) {
+struct wnd *W(HWND h) {
     ULONG_PTR v = (ULONG_PTR)h;
     if (v < 0x10000 || (v & 1) != 0) return NULL;
     v = (v - 0x10000) / 2;
@@ -155,18 +107,32 @@ static struct wnd *W(HWND h) {
     return w != NULL && w->magic == WND_MAGIC ? w : NULL;
 }
 
-static struct wnd *top_of(struct wnd *w) {
+struct wnd *top_of(struct wnd *w) {
     while (w != NULL && w->parent != NULL) w = w->parent;
     return w;
 }
 
 /* Rectángulo de w dentro de la imagen de su ventana principal. */
-static RECT in_top(struct wnd *w) {
+RECT in_top(struct wnd *w) {
     RECT r = { 0, 0, w->rect.right - w->rect.left, w->rect.bottom - w->rect.top };
-    for (struct wnd *p = w; p->parent != NULL; p = p->parent) {
+    struct wnd *p = w;
+    for (; p->parent != NULL; p = p->parent) {
         OffsetRect(&r, p->rect.left, p->rect.top);
     }
+    OffsetRect(&r, 0, p->menu_h); /* La barra de menú va arriba de todo. */
     return r;
+}
+
+/* Dónde quedó la ventana principal (quien usa la PC la pudo mover). */
+void refresh_position(struct wnd *top) {
+    if (top == NULL || top->kid == 0) return;
+    struct mui_window m = { top->kid, 0, 0, 0, 0, 0, 0, 0, 0 };
+    if (mone_ui(MUI_INFO, (ULONG_PTR)&m) != 0) return;
+    int w = top->rect.right - top->rect.left, h = top->rect.bottom - top->rect.top;
+    top->rect.left = m.x;
+    top->rect.top = m.y + top->menu_h;
+    top->rect.right = m.x + w;
+    top->rect.bottom = top->rect.top + h;
 }
 
 /* ---- Colores del sistema ---- */
@@ -194,7 +160,7 @@ HBRUSH WINAPI GetSysColorBrush(int i) {
     return cache[i];
 }
 
-static HBRUSH real_brush(HBRUSH b) {
+HBRUSH real_brush(HBRUSH b) {
     ULONG_PTR v = (ULONG_PTR)b;
     if (v > 0 && v <= 32) return GetSysColorBrush((int)v - 1);
     return b;
@@ -235,7 +201,7 @@ int WINAPI GetSystemMetrics(int i) {
 }
 
 BOOL WINAPI AdjustWindowRectEx(LPRECT r, DWORD style, BOOL menu, DWORD exstyle) {
-    (void)menu; (void)exstyle;
+    (void)exstyle;
     if (r == NULL) return FALSE;
     if (!(style & WS_CHILD) && (style & WS_CAPTION)) {
         r->left -= FRAME_X;
@@ -243,6 +209,7 @@ BOOL WINAPI AdjustWindowRectEx(LPRECT r, DWORD style, BOOL menu, DWORD exstyle) 
         r->top -= FRAME_TOP;
         r->bottom += FRAME_BOTTOM;
     }
+    if (menu) r->top -= MENU_BAR_H;
     return TRUE;
 }
 
@@ -288,6 +255,9 @@ static ATOM add_class(const WNDCLASSEXW *wc, LPCWSTR name, BOOL ansi) {
             c->background = wc->hbrBackground;
             c->cursor = wc->hCursor;
             c->icon = wc->hIcon;
+            if (wc->lpszMenuName != NULL) {
+                c->menu_name = IS_INTRESOURCE(wc->lpszMenuName) ? (LPWSTR)wc->lpszMenuName : dup_w(wc->lpszMenuName);
+            }
             break;
         }
         if (atom == 0) SetLastError(ERROR_NOT_ENOUGH_MEMORY);
@@ -311,10 +281,19 @@ ATOM WINAPI RegisterClassW(const WNDCLASSW *wc) {
 static ATOM class_a(const WNDCLASSEXA *wc) {
     WNDCLASSEXW ex = { sizeof(ex), wc->style, wc->lpfnWndProc, wc->cbClsExtra, wc->cbWndExtra, wc->hInstance,
                        wc->hIcon, wc->hCursor, wc->hbrBackground, NULL, NULL, NULL };
-    if (IS_INTRESOURCE(wc->lpszClassName)) return add_class(&ex, (LPCWSTR)wc->lpszClassName, TRUE);
-    WCHAR *name = a_to_w(wc->lpszClassName);
-    ATOM a = add_class(&ex, name, TRUE);
-    release(name);
+    WCHAR *menu = NULL;
+    if (wc->lpszMenuName != NULL) {
+        ex.lpszMenuName = IS_INTRESOURCE(wc->lpszMenuName) ? (LPCWSTR)wc->lpszMenuName : (menu = a_to_w(wc->lpszMenuName));
+    }
+    ATOM a;
+    if (IS_INTRESOURCE(wc->lpszClassName)) {
+        a = add_class(&ex, (LPCWSTR)wc->lpszClassName, TRUE);
+    } else {
+        WCHAR *name = a_to_w(wc->lpszClassName);
+        a = add_class(&ex, name, TRUE);
+        release(name);
+    }
+    release(menu);
     return a;
 }
 
@@ -352,19 +331,9 @@ HICON WINAPI LoadIconW(HINSTANCE inst, LPCWSTR name) { (void)inst; (void)name; r
 HICON WINAPI LoadIconA(HINSTANCE inst, LPCSTR name) { (void)inst; (void)name; return (HICON)(ULONG_PTR)0x10003; }
 HCURSOR WINAPI SetCursor(HCURSOR c) { (void)c; return (HCURSOR)(ULONG_PTR)0x10001; }
 BOOL WINAPI DestroyIcon(HICON i) { (void)i; return TRUE; }
-HANDLE WINAPI LoadImageW(HINSTANCE inst, LPCWSTR name, UINT type, int cx, int cy, UINT flags) {
-    (void)inst; (void)name; (void)cx; (void)cy; (void)flags;
-    if (type == IMAGE_ICON) return (HANDLE)(ULONG_PTR)0x10003;
-    if (type == IMAGE_CURSOR) return (HANDLE)(ULONG_PTR)0x10001;
-    return NULL;
-}
-HANDLE WINAPI LoadImageA(HINSTANCE inst, LPCSTR name, UINT type, int cx, int cy, UINT flags) {
-    return LoadImageW(inst, (LPCWSTR)name, type, cx, cy, flags);
-}
-
 /* ---- Cola de mensajes ---- */
 
-static BOOL post(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+BOOL post(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     EnterCriticalSection(&lock);
     BOOL ok = q_count < QUEUE_SIZE;
     if (ok) {
@@ -444,7 +413,7 @@ LRESULT WINAPI CallWindowProcA(WNDPROC proc, HWND h, UINT msg, WPARAM wp, LPARAM
     return CallWindowProcW(proc, h, msg, wp, lp);
 }
 
-static LRESULT wsend(struct wnd *w, BOOL ansi, UINT msg, WPARAM wp, LPARAM lp) {
+LRESULT wsend(struct wnd *w, BOOL ansi, UINT msg, WPARAM wp, LPARAM lp) {
     if (w == NULL || w->proc == NULL) return 0;
     return call_proc(w, w->proc, ansi, msg, wp, lp);
 }
@@ -454,7 +423,7 @@ LRESULT WINAPI SendMessageA(HWND h, UINT msg, WPARAM wp, LPARAM lp) { return wse
 
 /* ---- Pintar ---- */
 
-static void present(struct wnd *top, const RECT *r) {
+void present(struct wnd *top, const RECT *r) {
     if (top == NULL || top->kid == 0 || top->bits == NULL) return;
     RECT all = { 0, 0, top->bw, top->bh }, c;
     if (r == NULL) r = &all;
@@ -521,7 +490,7 @@ int WINAPI ReleaseDC(HWND h, HDC dc) {
     return 1;
 }
 
-static HBRUSH class_brush(struct wnd *w) {
+HBRUSH class_brush(struct wnd *w) {
     if (w->cls != NULL && w->cls->background != NULL) return real_brush(w->cls->background);
     return NULL;
 }
@@ -547,6 +516,10 @@ BOOL WINAPI EndPaint(HWND h, const PAINTSTRUCT *ps) {
     if (ps != NULL) MoneDeleteDC(ps->hdc);
     if (w != NULL) {
         RECT r = in_top(w);
+        if (w->parent == NULL && w->menu_h > 0) {
+            draw_menubar(w); /* La barra también se vuelve a dibujar. */
+            r.top = 0;
+        }
         present(top_of(w), &r);
     }
     return TRUE;
@@ -595,7 +568,7 @@ static void set_text(struct wnd *w, LPCWSTR text) {
     release(w->text);
     w->text = t;
     if (w->parent == NULL && w->kid != 0) {
-        struct mui_window m = { w->kid, 0, 0, 0, 0, (ULONG)min(wlen(t), MUI_MAX_TITLE), (ULONG_PTR)t };
+        struct mui_window m = { w->kid, 0, 0, 0, 0, (ULONG)min(wlen(t), MUI_MAX_TITLE), (ULONG_PTR)t, 0, 0 };
         mone_ui(MUI_SET_TITLE, (ULONG_PTR)&m);
     }
 }
@@ -642,20 +615,31 @@ static HWND create(DWORD exstyle, LPCWSTR class_name, LPCWSTR title, DWORD style
 
     if (parent == NULL) {
         /* Ventana principal: tamaño de la ventana entera (con marco) a área de adentro. */
+        BOOL framed = (style & WS_CAPTION) == WS_CAPTION || !(style & WS_POPUP);
+        w->popup = !framed;
+        if (framed) {
+            w->menu = menu != NULL ? menu : cls->menu_name != NULL ? load_menu_name(inst, cls->menu_name) : NULL;
+            if (w->menu != NULL) w->menu_h = MENU_BAR_H;
+        }
+        w->menu_open = -1;
         int width = cw == (int)CW_USEDEFAULT ? 640 + 2 * FRAME_X : cw;
-        int height = (cw == (int)CW_USEDEFAULT || ch == (int)CW_USEDEFAULT) ? 400 + FRAME_TOP + FRAME_BOTTOM : ch;
-        if (style & WS_CAPTION) {
+        int height = (cw == (int)CW_USEDEFAULT || ch == (int)CW_USEDEFAULT) ? 400 + FRAME_TOP + FRAME_BOTTOM + w->menu_h : ch;
+        if (framed) {
             width -= 2 * FRAME_X;
             height -= FRAME_TOP + FRAME_BOTTOM;
         }
         if (width < 1) width = 1;
-        if (height < 1) height = 1;
+        if (height < w->menu_h + 1) height = w->menu_h + 1;
         struct mui_window m = { 0, MUI_AUTO_POS, MUI_AUTO_POS, width, height,
-                                (ULONG)min(wlen(w->text), MUI_MAX_TITLE), (ULONG_PTR)w->text };
-        if (x != (int)CW_USEDEFAULT && y != (int)CW_USEDEFAULT && !(x == 0 && y == 0)) {
+                                (ULONG)min(wlen(w->text), MUI_MAX_TITLE), (ULONG_PTR)w->text, 0, 0 };
+        if (!framed) {
+            m.flags = MUI_FLAG_POPUP;
+            if (x != (int)CW_USEDEFAULT && y != (int)CW_USEDEFAULT) { m.x = x; m.y = y; }
+        } else if (x != (int)CW_USEDEFAULT && y != (int)CW_USEDEFAULT && !(x == 0 && y == 0)) {
             m.x = x + FRAME_X;
             m.y = y + FRAME_TOP;
         }
+        if (!(style & WS_THICKFRAME) && framed) m.flags |= MUI_FLAG_FIXED;
         if (mone_ui(MUI_CREATE, (ULONG_PTR)&m) != 0) {
             handles[slot] = NULL;
             release(w->text); release(w->extra); release(w);
@@ -663,7 +647,7 @@ static HWND create(DWORD exstyle, LPCWSTR class_name, LPCWSTR title, DWORD style
             return NULL;
         }
         w->kid = m.id;
-        SetRect(&w->rect, m.x, m.y, m.x + m.w, m.y + m.h);
+        SetRect(&w->rect, m.x, m.y + w->menu_h, m.x + m.w, m.y + m.h);
         w->bw = m.w;
         w->bh = m.h;
         w->bits = VirtualAlloc(NULL, (SIZE_T)m.w * (SIZE_T)m.h * 4, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
@@ -906,8 +890,8 @@ BOOL WINAPI GetWindowRect(HWND h, LPRECT r) {
     if (w == NULL || r == NULL) return FALSE;
     POINT o = origin(w);
     SetRect(r, o.x, o.y, o.x + w->rect.right - w->rect.left, o.y + w->rect.bottom - w->rect.top);
-    if (w->parent == NULL && (w->style & WS_CAPTION)) {
-        r->left -= FRAME_X; r->right += FRAME_X; r->top -= FRAME_TOP; r->bottom += FRAME_BOTTOM;
+    if (w->parent == NULL && !w->popup) {
+        r->left -= FRAME_X; r->right += FRAME_X; r->top -= FRAME_TOP + w->menu_h; r->bottom += FRAME_BOTTOM;
     }
     return TRUE;
 }
@@ -936,11 +920,24 @@ int WINAPI MapWindowPoints(HWND from, HWND to, LPPOINT pts, UINT n) {
     return MAKELONG(a.x - b.x, a.y - b.y);
 }
 
+static BOOL pump(DWORD wait);
+
 BOOL WINAPI MoveWindow(HWND h, int x, int y, int cw, int ch, BOOL repaint) {
     struct wnd *w = W(h);
     if (w == NULL) return FALSE;
     if (w->parent == NULL) {
-        /* Por ahora el escritorio no cambia el tamaño de las ventanas principales. */
+        /* x, y, cw, ch son de la ventana entera (con marco), como en Windows. */
+        struct mui_window m = { w->kid, x, y, cw, ch, 0, 0, 0, 0 };
+        if (!w->popup) {
+            m.x += FRAME_X; m.y += FRAME_TOP;
+            m.w -= 2 * FRAME_X; m.h -= FRAME_TOP + FRAME_BOTTOM;
+        }
+        if (m.w < 1) m.w = 1;
+        if (m.h < w->menu_h + 1) m.h = w->menu_h + 1;
+        mone_ui(MUI_SET_RECT, (ULONG_PTR)&m);
+        refresh_position(w);
+        /* El nuevo tamaño llega como MUI_EV_SIZE (WM_SIZE); que se vea ya. */
+        pump(0);
         if (repaint) InvalidateRect(h, NULL, TRUE);
         return TRUE;
     }
@@ -955,10 +952,13 @@ BOOL WINAPI SetWindowPos(HWND h, HWND after, int x, int y, int cw, int ch, UINT 
     (void)after;
     struct wnd *w = W(h);
     if (w == NULL) return FALSE;
-    if (w->parent != NULL && !((flags & SWP_NOMOVE) && (flags & SWP_NOSIZE))) {
-        int nx = (flags & SWP_NOMOVE) ? w->rect.left : x, ny = (flags & SWP_NOMOVE) ? w->rect.top : y;
-        int nw = (flags & SWP_NOSIZE) ? w->rect.right - w->rect.left : cw;
-        int nh = (flags & SWP_NOSIZE) ? w->rect.bottom - w->rect.top : ch;
+    if (!((flags & SWP_NOMOVE) && (flags & SWP_NOSIZE))) {
+        RECT r;
+        if (w->parent != NULL) r = w->rect;
+        else GetWindowRect(h, &r);
+        int nx = (flags & SWP_NOMOVE) ? r.left : x, ny = (flags & SWP_NOMOVE) ? r.top : y;
+        int nw = (flags & SWP_NOSIZE) ? r.right - r.left : cw;
+        int nh = (flags & SWP_NOSIZE) ? r.bottom - r.top : ch;
         MoveWindow(h, nx, ny, nw, nh, TRUE);
     }
     if (flags & SWP_SHOWWINDOW) ShowWindow(h, SW_SHOW);
@@ -968,7 +968,7 @@ BOOL WINAPI SetWindowPos(HWND h, HWND after, int x, int y, int cw, int ch, UINT 
 
 /* ---- Texto de las ventanas ---- */
 
-static LRESULT def_text(struct wnd *w, UINT msg, WPARAM wp, LPARAM lp, BOOL ansi) {
+LRESULT def_text(struct wnd *w, UINT msg, WPARAM wp, LPARAM lp, BOOL ansi) {
     switch (msg) {
     case WM_SETTEXT:
         if (ansi) { WCHAR *t = a_to_w((LPCSTR)lp); set_text(w, t); release(t); }
@@ -1131,7 +1131,7 @@ static void draw_text_line(HDC dc, LPCWSTR t, const RECT *r, UINT align) {
 
 /* El fondo de un control: lo que diga su madre con WM_CTLCOLOR*, o el de
  * la clase de la madre. */
-static HBRUSH control_brush(struct wnd *w, HDC dc, UINT ctl) {
+HBRUSH control_brush(struct wnd *w, HDC dc, UINT ctl) {
     struct wnd *p = w->parent;
     if (p == NULL) return GetSysColorBrush(COLOR_BTNFACE);
     HBRUSH b = (HBRUSH)wsend(p, p->ansi, ctl, (WPARAM)dc, (LPARAM)w->handle);
@@ -1145,6 +1145,29 @@ static LRESULT CALLBACK button_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     if (w == NULL) return 0;
     DWORD type = w->style & BS_TYPEMASK;
     BOOL check = type == BS_CHECKBOX || type == BS_AUTOCHECKBOX || type == BS_RADIOBUTTON || type == BS_AUTORADIOBUTTON;
+    if (type == BS_GROUPBOX) { /* Marco con título; no recibe el mouse. */
+        if (msg == WM_NCHITTEST) return HTTRANSPARENT;
+        if (msg == WM_PAINT) {
+            PAINTSTRUCT ps;
+            HDC dc = BeginPaint(h, &ps);
+            RECT r;
+            GetClientRect(h, &r);
+            RECT f = { r.left, r.top + 8, r.right, r.bottom };
+            FrameRect(dc, &f, GetSysColorBrush(COLOR_BTNSHADOW));
+            int n = wlen(w->text);
+            if (n > 0) {
+                RECT t = { 8, 0, 8 + n * 8 + 8, 16 };
+                FillRect(dc, &t, control_brush(w, dc, WM_CTLCOLORSTATIC));
+                SetBkMode(dc, TRANSPARENT);
+                SetTextColor(dc, GetSysColor(COLOR_BTNTEXT));
+                TextOutW(dc, 12, 0, w->text, n);
+            }
+            EndPaint(h, &ps);
+            return 0;
+        }
+        if (msg == WM_SETTEXT) { LRESULT res = def_text(w, msg, wp, lp, FALSE); InvalidateRect(h, NULL, TRUE); return res; }
+        return DefWindowProcW(h, msg, wp, lp);
+    }
     switch (msg) {
     case WM_PAINT: {
         PAINTSTRUCT ps;
@@ -1198,7 +1221,16 @@ static LRESULT CALLBACK button_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         POINT pt = { (short)LOWORD(lp), (short)HIWORD(lp) };
         if (!PtInRect(&r, pt)) return 0;
         if (type == BS_AUTOCHECKBOX) w->checked = !w->checked;
-        if (type == BS_AUTORADIOBUTTON) w->checked = TRUE;
+        if (type == BS_AUTORADIOBUTTON) {
+            /* Solo una del grupo queda marcada. */
+            for (struct wnd *c = w->parent ? w->parent->child : NULL; c != NULL; c = c->next) {
+                if (c != w && c->cls == w->cls && (c->style & BS_TYPEMASK) == BS_AUTORADIOBUTTON && c->checked) {
+                    c->checked = FALSE;
+                    InvalidateRect(c->handle, NULL, TRUE);
+                }
+            }
+            w->checked = TRUE;
+        }
         if (w->parent != NULL) {
             wsend(w->parent, w->parent->ansi, WM_COMMAND, MAKEWPARAM(w->id, BN_CLICKED), (LPARAM)h);
         }
@@ -1458,8 +1490,13 @@ static void translate(const struct mui_event *e) {
     if (top == NULL) return;
     switch (e->type) {
     case MUI_EV_MOVE: case MUI_EV_DOWN: case MUI_EV_UP: {
+        if (e->type == MUI_EV_DOWN) refresh_position(top);
         cursor.x = top->rect.left + e->x;
-        cursor.y = top->rect.top + e->y;
+        cursor.y = top->rect.top - top->menu_h + e->y;
+        if (e->y < top->menu_h && capture == NULL) { /* La barra de menú. */
+            if (e->type == MUI_EV_DOWN && e->code == MUI_BUTTON_LEFT) menubar_click(top, e->x);
+            break;
+        }
         struct wnd *t = capture != NULL && top_of(capture) == top ? capture : hit(top, e->x, e->y);
         if (t->style & WS_DISABLED) t = top;
         RECT r = in_top(t);
@@ -1500,6 +1537,30 @@ static void translate(const struct mui_event *e) {
     case MUI_EV_CLOSE:
         post(top->handle, WM_SYSCOMMAND, SC_CLOSE, 0);
         break;
+    case MUI_EV_SIZE: {
+        /* Quien usa la PC cambió el tamaño: imagen nueva del tamaño nuevo. */
+        int nw = e->x, nh = e->y;
+        if (nw <= 0 || nh <= 0 || (nw == top->bw && nh == top->bh)) break;
+        DWORD *bits = VirtualAlloc(NULL, (SIZE_T)nw * (SIZE_T)nh * 4, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        if (bits == NULL) break;
+        for (int y = 0; y < nh; y++) {
+            for (int x = 0; x < nw; x++) {
+                bits[(size_t)y * nw + x] = (x < top->bw && y < top->bh) ? top->bits[(size_t)y * top->bw + x] : 0xffffff;
+            }
+        }
+        VirtualFree(top->bits, 0, MEM_RELEASE);
+        top->bits = bits;
+        top->bw = nw;
+        top->bh = nh;
+        refresh_position(top);
+        top->rect.right = top->rect.left + nw;
+        top->rect.bottom = top->rect.top + nh - top->menu_h;
+        struct mui_window info = { top->kid, 0, 0, 0, 0, 0, 0, 0, 0 };
+        mone_ui(MUI_INFO, (ULONG_PTR)&info);
+        wsend(top, top->ansi, WM_SIZE, info.flags ? SIZE_MAXIMIZED : SIZE_RESTORED, MAKELPARAM(nw, nh - top->menu_h));
+        if (W(top->handle) != NULL) InvalidateRect(top->handle, NULL, TRUE);
+        break;
+    }
     case MUI_EV_FOCUS:
         activate(top);
         break;
@@ -1518,7 +1579,10 @@ static BOOL pump(DWORD wait) {
     for (;;) {
         struct mui_event e = { 0 };
         e.timeout_ms = any ? 0 : wait;
-        if (mone_ui(MUI_GET_EVENT, (ULONG_PTR)&e) != 0) return any;
+        if (mone_ui(MUI_GET_EVENT, (ULONG_PTR)&e) != 0) {
+            if (any) menus_check_focus(); /* Un clic afuera cierra los menús abiertos. */
+            return any;
+        }
         translate(&e);
         any = TRUE;
     }
@@ -1610,8 +1674,6 @@ static LRESULT dispatch(const MSG *m, BOOL ansi) {
 
 LRESULT WINAPI DispatchMessageW(const MSG *m) { return dispatch(m, FALSE); }
 LRESULT WINAPI DispatchMessageA(const MSG *m) { return dispatch(m, TRUE); }
-BOOL WINAPI IsDialogMessageW(HWND h, LPMSG m) { (void)h; (void)m; return FALSE; }
-BOOL WINAPI IsDialogMessageA(HWND h, LPMSG m) { (void)h; (void)m; return FALSE; }
 int WINAPI TranslateAcceleratorW(HWND h, HACCEL a, LPMSG m) { (void)h; (void)a; (void)m; return 0; }
 HACCEL WINAPI LoadAcceleratorsW(HINSTANCE i, LPCWSTR n) { (void)i; (void)n; return NULL; }
 BOOL WINAPI GetCursorPos(LPPOINT p) { if (p == NULL) return FALSE; *p = cursor; return TRUE; }
@@ -1813,5 +1875,16 @@ void *memcpy(void *d, const void *s, size_t n) {
 void *memset(void *d, int c, size_t n) {
     unsigned char *a = d;
     while (n--) *a++ = (unsigned char)c;
+    return d;
+}
+
+void *memmove(void *d, const void *s, size_t n) {
+    unsigned char *a = d;
+    const unsigned char *b = s;
+    if (a < b) {
+        while (n--) *a++ = *b++;
+    } else {
+        while (n--) a[n] = b[n];
+    }
     return d;
 }

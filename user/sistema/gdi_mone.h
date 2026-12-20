@@ -10,5 +10,8 @@
 HDC WINAPI MoneCreateDC(DWORD *bits, int w, int h, int pitch, int ox, int oy, const RECT *clip);
 BOOL WINAPI MoneDeleteDC(HDC dc);
 int WINAPI MoneFillRect(HDC dc, const RECT *r, HBRUSH brush);
+/* Una imagen desde una DIB en memoria (encabezado, colores y puntos), como
+ * las de los recursos RT_BITMAP. size: bytes que se pueden leer. */
+HBITMAP WINAPI MoneBitmapFromDIB(const BITMAPINFO *info, SIZE_T size);
 
 #endif

@@ -52,7 +52,7 @@ SEVENZIP_DIR := $(BUILD)/7zip
 SEVENZIP_STAMP := $(SEVENZIP_DIR)/VERSION
 WINE_NLS := locale l_intl sortdefault c_437 c_850 c_1252 c_20127 normnfc normnfd normnfkc normnfkd normidna
 WINE_STAMP := $(WINE_DIR)/VERSION
-WIN_EXES := hola vuelve flotante falta holamundo hilos registro hijo padre ventana
+WIN_EXES := hola vuelve flotante falta holamundo hilos registro hijo padre ventana dibujos
 WIN_CC   := x86_64-w64-mingw32-gcc
 WIN_EXE_FILES := $(patsubst %,$(BUILD)/win/%.exe,$(WIN_EXES))
 
@@ -140,9 +140,9 @@ $(BUILD)/sistema/libgdi32mone.a: user/sistema/gdi32.def
 	@mkdir -p $(dir $@)
 	x86_64-w64-mingw32-dlltool -d $< -l $@
 
-$(BUILD)/sistema/user32.dll: user/sistema/user32.c user/sistema/ventanas.c user/sistema/user32.def user/sistema/gdi_mone.h kernel/src/moneui.h $(BUILD)/sistema/libgdi32mone.a
+$(BUILD)/sistema/user32.dll: user/sistema/user32.c user/sistema/ventanas.c user/sistema/menus.c user/sistema/dialogos.c user/sistema/user32_int.h user/sistema/user32.def user/sistema/gdi_mone.h kernel/src/moneui.h $(BUILD)/sistema/libgdi32mone.a
 	@mkdir -p $(dir $@)
-	$(WIN_CC) $(MONE_DLL_CFLAGS) user/sistema/user32.c user/sistema/ventanas.c user/sistema/user32.def $(BUILD)/sistema/libgdi32mone.a -lkernel32 -o $@
+	$(WIN_CC) $(MONE_DLL_CFLAGS) user/sistema/user32.c user/sistema/ventanas.c user/sistema/menus.c user/sistema/dialogos.c user/sistema/user32.def $(BUILD)/sistema/libgdi32mone.a -lkernel32 -o $@
 	x86_64-w64-mingw32-strip $@
 
 # Las demás DLL propias se enlazan sin biblioteca de C, solo con kernel32.
@@ -163,6 +163,14 @@ $(BUILD)/win/holamundo.exe $(BUILD)/win/hilos.exe $(BUILD)/win/registro.exe $(BU
 $(BUILD)/win/ventana.exe: user/win/ventana.c
 	@mkdir -p $(dir $@)
 	$(WIN_CC) -O2 -Wall -municode -mwindows $< -o $@
+
+# dibujos.exe lleva recursos (.rc): menú, cuadro de diálogo e imágenes BMP
+# hechas por scripts/hacer-bmp.py.
+$(BUILD)/win/dibujos.exe: user/win/dibujos.c user/win/dibujos.rc user/win/dibujos.h scripts/hacer-bmp.py
+	@mkdir -p $(BUILD)/win/dibujos
+	python3 scripts/hacer-bmp.py $(BUILD)/win/dibujos
+	x86_64-w64-mingw32-windres -Iuser/win -I$(BUILD)/win/dibujos user/win/dibujos.rc -O coff -o $(BUILD)/win/dibujos/recursos.o
+	$(WIN_CC) -O2 -Wall -Iuser/win -municode -mwindows $< $(BUILD)/win/dibujos/recursos.o -o $@
 
 # falta.exe usa una función que no existe en kernel32.dll, para comprobar
 # que MONE lo explica en lugar de fallar.

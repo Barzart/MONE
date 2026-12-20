@@ -54,6 +54,9 @@ struct window {
     struct process *owner;
     uint32_t id;
     bool shown_once;        /* Ya se mostró una vez (ver MUI_SHOW). */
+    uint32_t flags;         /* MUI_FLAG_* */
+    bool maximized;
+    struct rect saved;      /* Marco antes de agrandarla. */
     char title_buf[MUI_MAX_TITLE * 3 + 1];
     struct mui_event events[EVENT_QUEUE];
     unsigned ev_head, ev_count;
@@ -84,6 +87,13 @@ static struct thread *thread;
 /* Arrastre en curso: ventana y punto donde se agarró. */
 static int drag = -1;
 static int32_t drag_dx, drag_dy;
+/* Cambio de tamaño en curso: ventana, punto de partida y marco que se ve. */
+static int sizing = -1;
+static int32_t sizing_x, sizing_y;
+static struct rect sizing_frame;
+
+#define MIN_CLIENT_W 120
+#define MIN_CLIENT_H 40
 static uint8_t last_buttons;
 static int32_t cursor_x, cursor_y;
 
@@ -142,12 +152,26 @@ void desktop_console_changed(void) {
 
 /* --- Dibujo --- */
 
+static bool is_popup(const struct window *w) {
+    return w->kind == WIN_APP && (w->flags & MUI_FLAG_POPUP);
+}
+
+static bool resizable(const struct window *w) {
+    return w->kind == WIN_APP && !(w->flags & (MUI_FLAG_POPUP | MUI_FLAG_FIXED));
+}
+
 static struct rect content_rect(const struct window *w) {
+    if (is_popup(w)) return w->r;
     return (struct rect){ w->r.x + 1, w->r.y + TITLE_H, w->r.w - 2, w->r.h - TITLE_H - 1 };
 }
 
 static struct rect button_rect(const struct window *w, int i) {
     return (struct rect){ w->r.x + 12 + i * 20, w->r.y + 8, 12, 12 };
+}
+
+/* Esquina de abajo a la derecha: se arrastra para cambiar el tamaño. */
+static struct rect grip_rect(const struct window *w) {
+    return (struct rect){ w->r.x + w->r.w - 16, w->r.y + w->r.h - 16, 16, 16 };
 }
 
 static void draw_dot(struct surface *s, struct rect r, uint32_t color) {
@@ -227,6 +251,13 @@ static void draw_welcome(struct surface *s, struct rect c) {
 static void draw_window(struct window *w, bool focused) {
     struct rect r = w->r;
     struct rect screen = { 0, 0, back.w, back.h };
+    if (is_popup(w)) {
+        gfx_blend(&back, (struct rect){ r.x + 2, r.y + 3, r.w, r.h }, 0, 40);
+        struct rect visible;
+        if (rect_intersect(r, screen, &visible)) gfx_blit(&back, r.x, r.y, &w->content, 0, 0, r.w, r.h, visible);
+        gfx_frame(&back, (struct rect){ r.x - 1, r.y - 1, r.w + 2, r.h + 2 }, RGB(0x9c, 0xa6, 0xb6));
+        return;
+    }
     /* Sombra suave abajo, más marcada en la ventana del frente. */
     gfx_round_blend(&back, (struct rect){ r.x - 2, r.y + 2, r.w + 4, r.h + 8 }, 14, 0, focused ? 30 : 18);
     gfx_round_blend(&back, (struct rect){ r.x, r.y + 3, r.w, r.h + 3 }, 12, 0, focused ? 45 : 25);
@@ -252,6 +283,14 @@ static void draw_window(struct window *w, bool focused) {
         console_unlock(flags);
     } else if (w->kind == WIN_APP) {
         gfx_blit(&back, c.x, c.y, &w->content, 0, 0, c.w, c.h, visible);
+        if (resizable(w) && !w->maximized) { /* Rayitas de la esquina para cambiar el tamaño. */
+            struct rect g = grip_rect(w);
+            for (int k = 0; k < 3; k++) {
+                for (int d = 0; d <= 3 + k * 4; d++) {
+                    gfx_fill(&back, (struct rect){ g.x + 12 - d, g.y + 12 - (3 + k * 4) + d, 1, 1 }, RGB(0x9c, 0xa6, 0xb6));
+                }
+            }
+        }
     } else if (w->kind == WIN_ABOUT) {
         draw_about(&back, c);
     } else {
@@ -260,8 +299,14 @@ static void draw_window(struct window *w, bool focused) {
 }
 
 /* El muelle: el botón M y un ícono por ventana, centrado abajo. */
+static int dock_count(void) {
+    int n = 0;
+    for (int i = 0; i < MAX_WINDOWS; i++) if (windows[i].used && !is_popup(&windows[i])) n++;
+    return n;
+}
+
 static struct rect dock_rect(void) {
-    int32_t n = 1 + window_count; /* window_count: ventanas en uso. */
+    int32_t n = 1 + dock_count(); /* Las listas que se despliegan no van al muelle. */
     int32_t w = 16 * 2 + n * DOCK_ICON + (n - 1) * 12 + 13;
     return (struct rect){ (back.w - w) / 2, back.h - DOCK_H + 8, w, DOCK_ICON + 16 };
 }
@@ -276,7 +321,7 @@ static struct rect dock_icon(int slot) {
 /* La ventana del lugar slot del muelle (en el orden en que se abrieron). */
 static int dock_window(int slot) {
     for (int i = 0; i < MAX_WINDOWS; i++) {
-        if (windows[i].used && slot-- == 0) return i;
+        if (windows[i].used && !is_popup(&windows[i]) && slot-- == 0) return i;
     }
     return 0;
 }
@@ -318,7 +363,7 @@ static void draw_dock(void) {
     draw_icon(dock_icon(0), -1, NULL);
     struct rect sep = dock_icon(1);
     gfx_fill(&back, (struct rect){ sep.x - 13, d.y + 14, 1, d.h - 28 }, RGB(0x9a, 0xa3, 0xb3));
-    for (int slot = 0; slot < window_count; slot++) {
+    for (int slot = 0; slot < dock_count(); slot++) {
         int i = dock_window(slot);
         struct rect r = dock_icon(slot + 1);
         draw_icon(r, windows[i].kind, windows[i].title);
@@ -416,6 +461,11 @@ static void compose(void) {
         struct window *w = &windows[order[i]];
         if (w->visible) draw_window(w, order[i] == focus);
     }
+    if (sizing >= 0) { /* El marco nuevo, mientras se arrastra la esquina. */
+        gfx_frame(&back, sizing_frame, RGB(0x2d, 0x5f, 0xb8));
+        gfx_frame(&back, (struct rect){ sizing_frame.x + 1, sizing_frame.y + 1, sizing_frame.w - 2, sizing_frame.h - 2 },
+                  RGB(0xff, 0xff, 0xff));
+    }
     draw_topbar();
     draw_dock();
     draw_cursor();
@@ -504,12 +554,84 @@ static int window_at(int32_t x, int32_t y) {
 }
 
 static void keep_on_screen(struct window *w) {
+    if (is_popup(w)) { /* Una lista se queda entera dentro de la pantalla si cabe. */
+        if (w->r.x + w->r.w > back.w) w->r.x = back.w - w->r.w;
+        if (w->r.y + w->r.h > back.h) w->r.y = back.h - w->r.h;
+        if (w->r.x < 0) w->r.x = 0;
+        if (w->r.y < TOPBAR_H) w->r.y = TOPBAR_H;
+        return;
+    }
     /* La barra de título siempre queda al alcance del mouse. */
     int32_t max_y = back.h - DOCK_H - TITLE_H;
     if (w->r.y < TOPBAR_H) w->r.y = TOPBAR_H;
     if (w->r.y > max_y) w->r.y = max_y;
     if (w->r.x > back.w - 80) w->r.x = back.w - 80;
     if (w->r.x + w->r.w < 80) w->r.x = 80 - w->r.w;
+}
+
+static void log_size(struct window *w) {
+    char msg[MUI_MAX_TITLE * 3 + 32], num[16];
+    msg[0] = '\0';
+    append(msg, sizeof(msg), w->title);
+    append(msg, sizeof(msg), " | ");
+    struct rect c = content_rect(w);
+    format_num(num, (uint64_t)c.w); append(msg, sizeof(msg), num);
+    append(msg, sizeof(msg), "x");
+    format_num(num, (uint64_t)c.h); append(msg, sizeof(msg), num);
+    log_event("tamano", msg);
+}
+
+/* Cambia el área de adentro de una ventana de programa a cw x ch: lo que ya
+ * estaba dibujado se conserva y el programa recibe MUI_EV_SIZE para volver
+ * a pintar. false si no hay memoria (queda como estaba). */
+static bool resize_window(struct window *w, int32_t cw, int32_t ch) {
+    int32_t max_w = back.w - 2, max_h = back.h - TOPBAR_H - TITLE_H - 1;
+    int32_t min_w = is_popup(w) ? 1 : MIN_CLIENT_W, min_h = is_popup(w) ? 1 : MIN_CLIENT_H;
+    if (cw < min_w) cw = min_w;
+    if (ch < min_h) ch = min_h;
+    if (cw > max_w) cw = max_w;
+    if (ch > max_h) ch = max_h;
+    struct surface *old = &w->content;
+    if (cw == old->w && ch == old->h) return true;
+    uint32_t *px = kmalloc((size_t)cw * (size_t)ch * 4);
+    if (px == NULL) return false;
+    struct surface fresh = { px, cw, ch, cw };
+    gfx_fill(&fresh, (struct rect){ 0, 0, cw, ch }, RGB(0xff, 0xff, 0xff));
+    gfx_blit(&fresh, 0, 0, old, 0, 0, old->w, old->h, (struct rect){ 0, 0, cw, ch });
+    kfree(old->px);
+    w->content = fresh;
+    if (is_popup(w)) {
+        w->r.w = cw;
+        w->r.h = ch;
+    } else {
+        w->r.w = cw + 2;
+        w->r.h = ch + TITLE_H + 1;
+    }
+    push_event(w, MUI_EV_SIZE, cw, ch, 0, 0);
+    log_size(w);
+    dirty = true;
+    return true;
+}
+
+/* Botón verde: agrandar al espacio libre del escritorio, o volver. */
+static void toggle_maximize(struct window *w) {
+    if (!resizable(w)) return;
+    if (w->maximized) {
+        struct rect s = w->saved;
+        if (resize_window(w, s.w - 2, s.h - TITLE_H - 1)) {
+            w->r.x = s.x;
+            w->r.y = s.y;
+            w->maximized = false;
+        }
+        return;
+    }
+    struct rect before = w->r;
+    if (resize_window(w, back.w - 2, back.h - TOPBAR_H - DOCK_H - TITLE_H - 1)) {
+        w->saved = before;
+        w->r.x = 0;
+        w->r.y = TOPBAR_H;
+        w->maximized = true;
+    }
 }
 
 static void on_press(int32_t x, int32_t y) {
@@ -519,7 +641,7 @@ static void on_press(int32_t x, int32_t y) {
             raise(1);
             return;
         }
-        for (int slot = 0; slot < window_count; slot++) {
+        for (int slot = 0; slot < dock_count(); slot++) {
             int i = dock_window(slot);
             if (rect_contains(dock_icon(slot + 1), x, y)) {
                 if (windows[i].visible && top_window() == i) {
@@ -537,6 +659,21 @@ static void on_press(int32_t x, int32_t y) {
     if (idx < 0) return;
     struct window *w = &windows[idx];
     raise(idx);
+    if (is_popup(w)) { /* Las listas no tienen marco: todo es adentro. */
+        capture = idx;
+        return;
+    }
+    if (resizable(w) && rect_contains(button_rect(w, 2), x, y)) {
+        toggle_maximize(w);
+        return;
+    }
+    if (resizable(w) && !w->maximized && rect_contains(grip_rect(w), x, y)) {
+        sizing = idx;
+        sizing_x = x;
+        sizing_y = y;
+        sizing_frame = w->r;
+        return;
+    }
     if (w->kind == WIN_APP && rect_contains(button_rect(w, 0), x, y)) {
         /* El programa decide si cierra (puede preguntar antes). */
         push_event(w, MUI_EV_CLOSE, 0, 0, 0, 0);
@@ -606,7 +743,18 @@ static void apply_mouse(const struct mouse_state *m) {
             capture_buttons = 0; /* Así el clic que capturó llega como "apretado". */
         }
     }
-    if (capture >= 0 || drag < 0) app_mouse(m);
+    if (capture >= 0 || (drag < 0 && sizing < 0)) app_mouse(m);
+    if (sizing >= 0) {
+        struct window *w = &windows[sizing];
+        sizing_frame.w = w->r.w + (m->x - sizing_x);
+        sizing_frame.h = w->r.h + (m->y - sizing_y);
+        if (sizing_frame.w < MIN_CLIENT_W + 2) sizing_frame.w = MIN_CLIENT_W + 2;
+        if (sizing_frame.h < MIN_CLIENT_H + TITLE_H + 1) sizing_frame.h = MIN_CLIENT_H + TITLE_H + 1;
+        if (!left) {
+            resize_window(w, sizing_frame.w - 2, sizing_frame.h - TITLE_H - 1);
+            sizing = -1;
+        }
+    }
     if (left && drag >= 0) {
         windows[drag].r.x = m->x - drag_dx;
         windows[drag].r.y = m->y - drag_dy;
@@ -721,11 +869,15 @@ static void remove_window(int idx) {
     }
     if (capture == idx) capture = -1;
     if (drag == idx) drag = -1;
+    if (sizing == idx) sizing = -1;
     log_event("ventana cerrada", w->title);
     kfree(w->content.px);
     uint32_t id = w->id;
     memset(w, 0, sizeof(*w));
     w->id = id; /* Para que el siguiente id de este lugar sea otro. */
+    /* La que queda al frente se entera (por ejemplo, al cerrar un menú). */
+    int top = top_window();
+    if (pos == window_count && top >= 0) push_event(&windows[top], MUI_EV_FOCUS, 0, 0, 0, 0);
     dirty = true;
 }
 
@@ -757,6 +909,7 @@ static ntstatus ui_create(struct process *p, uint64_t args) {
     w->owner = p;
     w->id = (gen << 8) | (uint32_t)slot;
     w->content = content;
+    w->flags = req.flags & (MUI_FLAG_POPUP | MUI_FLAG_FIXED);
     if (!read_title(w, req.title, req.title_len)) {
         kfree(content.px);
         memset(w, 0, sizeof(*w));
@@ -774,7 +927,12 @@ static ntstatus ui_create(struct process *p, uint64_t args) {
         x = back.w / 2 - req.w / 2 + n * 28 - 60;
         y = TOPBAR_H + 60 + TITLE_H + n * 28;
     }
-    w->r = (struct rect){ x - 1, y - TITLE_H, req.w + 2, req.h + TITLE_H + 1 };
+    if (is_popup(w)) {
+        if (x == MUI_AUTO_POS || y == MUI_AUTO_POS) { x = back.w / 2; y = back.h / 2; }
+        w->r = (struct rect){ x, y, req.w, req.h };
+    } else {
+        w->r = (struct rect){ x - 1, y - TITLE_H, req.w + 2, req.h + TITLE_H + 1 };
+    }
     keep_on_screen(w);
     w->used = true;
     w->visible = false; /* Se ve con ShowWindow (MUI_SHOW). */
@@ -929,8 +1087,27 @@ int64_t desktop_ui_call(uint32_t code, uint64_t args) {
             if (w == NULL) { st = STATUS_INVALID_HANDLE; break; }
             struct rect c = content_rect(w);
             req.x = c.x; req.y = c.y; req.w = c.w; req.h = c.h;
+            req.flags = w->maximized ? 1 : 0;
         }
         st = copy_to_user(args, &req, sizeof(req)) ? STATUS_SUCCESS : STATUS_ACCESS_VIOLATION;
+        break;
+    }
+    case MUI_SET_RECT: {
+        struct mui_window req;
+        struct window *w;
+        if (!copy_from_user(&req, args, sizeof(req))) { st = STATUS_ACCESS_VIOLATION; break; }
+        if ((w = app_window(p, req.id)) == NULL) { st = STATUS_INVALID_HANDLE; break; }
+        st = STATUS_SUCCESS;
+        if (req.w > 0 && req.h > 0 && !resize_window(w, req.w, req.h)) st = STATUS_NO_MEMORY;
+        if (req.x != MUI_AUTO_POS && req.y != MUI_AUTO_POS) {
+            int32_t x = req.x < -16384 ? -16384 : req.x > 16384 ? 16384 : req.x;
+            int32_t y = req.y < -16384 ? -16384 : req.y > 16384 ? 16384 : req.y;
+            if (is_popup(w)) { w->r.x = x; w->r.y = y; }
+            else { w->r.x = x - 1; w->r.y = y - TITLE_H; }
+            keep_on_screen(w);
+        }
+        w->maximized = false;
+        dirty = true;
         break;
     }
     default:

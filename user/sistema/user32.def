@@ -2,6 +2,8 @@ LIBRARY user32.dll
 EXPORTS
     AdjustWindowRect
     AdjustWindowRectEx
+    AppendMenuA
+    AppendMenuW
     BeginPaint
     CallWindowProcA
     CallWindowProcW
@@ -15,19 +17,41 @@ EXPORTS
     CharPrevW
     CharUpperBuffW
     CharUpperW
+    CheckDlgButton
+    CheckMenuItem
+    CheckMenuRadioItem
+    CheckRadioButton
     ClientToScreen
     CopyRect
+    CreateDialogIndirectParamW
+    CreateDialogParamA
+    CreateDialogParamW
+    CreateMenu
+    CreatePopupMenu
     CreateWindowExA
     CreateWindowExW
+    DefDlgProcA
+    DefDlgProcW
     DefWindowProcA
     DefWindowProcW
+    DeleteMenu
     DestroyIcon
+    DestroyMenu
     DestroyWindow
+    DialogBoxIndirectParamA
+    DialogBoxIndirectParamW
+    DialogBoxParamA
+    DialogBoxParamW
     DispatchMessageA
     DispatchMessageW
+    DllMain
+    DrawMenuBar
     DrawTextA
     DrawTextW
+    EnableMenuItem
     EnableWindow
+    EndDialog
+    EndMenu
     EndPaint
     EqualRect
     FillRect
@@ -40,6 +64,7 @@ EXPORTS
     GetCursorPos
     GetDC
     GetDesktopWindow
+    GetDialogBaseUnits
     GetDlgCtrlID
     GetDlgItem
     GetDlgItemInt
@@ -48,12 +73,19 @@ EXPORTS
     GetFocus
     GetForegroundWindow
     GetKeyState
+    GetMenu
+    GetMenuItemCount
+    GetMenuItemID
+    GetMenuState
+    GetMenuStringW
     GetMessageA
     GetMessagePos
     GetMessageTime
     GetMessageW
+    GetNextDlgTabItem
     GetParent
     GetPropW
+    GetSubMenu
     GetSysColor
     GetSysColorBrush
     GetSystemMetrics
@@ -70,6 +102,7 @@ EXPORTS
     GetWindowTextLengthW
     GetWindowTextW
     InflateRect
+    InsertMenuW
     IntersectRect
     InvalidateRect
     InvalidateRgn
@@ -79,25 +112,34 @@ EXPORTS
     IsCharUpperW
     IsDialogMessageA
     IsDialogMessageW
+    IsDlgButtonChecked
+    IsMenu
     IsRectEmpty
     IsWindow
     IsWindowEnabled
     IsWindowVisible
     KillTimer
     LoadAcceleratorsW
+    LoadBitmapA
+    LoadBitmapW
     LoadCursorA
     LoadCursorW
     LoadIconA
     LoadIconW
     LoadImageA
     LoadImageW
+    LoadMenuA
+    LoadMenuIndirectW
+    LoadMenuW
     LoadStringA
     LoadStringW
+    MapDialogRect
     MapWindowPoints
     MessageBeep
     MessageBoxA
     MessageBoxExW
     MessageBoxW
+    ModifyMenuW
     MoveWindow
     OffsetRect
     PeekMessageA
@@ -114,8 +156,11 @@ EXPORTS
     RegisterClassW
     ReleaseCapture
     ReleaseDC
+    RemoveMenu
     RemovePropW
     ScreenToClient
+    SendDlgItemMessageA
+    SendDlgItemMessageW
     SendMessageA
     SendMessageW
     SetActiveWindow
@@ -126,6 +171,7 @@ EXPORTS
     SetDlgItemTextW
     SetFocus
     SetForegroundWindow
+    SetMenu
     SetPropW
     SetRect
     SetRectEmpty
@@ -138,6 +184,8 @@ EXPORTS
     SetWindowTextA
     SetWindowTextW
     ShowWindow
+    TrackPopupMenu
+    TrackPopupMenuEx
     TranslateAcceleratorW
     TranslateMessage
     UnionRect
