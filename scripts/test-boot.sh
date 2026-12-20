@@ -19,8 +19,9 @@
 #      consola: cmd.exe de Wine y 7-Zip (comprimir y extraer),
 #   7. el escritorio: se abre, se arrastra una ventana con el mouse, un clic
 #      trae la consola al frente, un programa de Windows abre su ventana
-#      (se escribe en ella y se aprietan sus botones) y se vuelve a la
-#      pantalla de texto.
+#      (se escribe en ella y se aprietan sus botones), otro con menú,
+#      cuadro de diálogo e imágenes cambia de tamaño, se agranda y se
+#      cierra, y se vuelve a la pantalla de texto.
 # Uso: scripts/test-boot.sh <ruta-iso> <ruta-ovmf>
 set -u
 
@@ -300,6 +301,45 @@ probar() {
                     esperar "$log" "(ventana) termino con codigo 7" || resultado="FALLO (ventana.exe no termino bien)"
                 else
                     resultado="FALLO (ventana.exe no abrio su ventana)"
+                fi
+            fi
+            if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
+                # Menús, un cuadro de diálogo, imágenes BMP y cambiar el
+                # tamaño: dibujos.exe. Su "cliente" incluye la barra de menú
+                # (20 puntos); el marco empieza 1 punto a la izquierda y 28
+                # arriba.
+                teclear "$sock" "esperar dibujos.exe"
+                if esperar "$log" "\[escritorio\] ventana nueva: Dibujos de MONE"; then
+                    cli=$(grep -a -o "ventana nueva: Dibujos de MONE | cliente [0-9]*,[0-9]* [0-9]*x[0-9]*" "$log" | head -1 | sed 's/.*cliente //')
+                    pos=${cli% *}; tam=${cli#* }
+                    cx=${pos%,*}; cy=${pos#*,}; cw=${tam%x*}; ch=${tam#*x}
+                    sleep 1
+                    # Arrastrar la esquina de abajo a la derecha 100 x 60 puntos.
+                    monitor "$sock" "mouse_move -2000 -2000" "mouse_move -2000 -2000" "mouse_move $((cx + cw - 6)) $((cy + ch - 6))" \
+                        "mouse_button 1" "mouse_move 50 30" "mouse_move 50 30" "mouse_button 0"
+                    esperar "$log" "\[escritorio\] tamano: Dibujos de MONE | $((cw + 100))x$((ch + 60))" || resultado="FALLO (no cambio el tamano de la ventana)"
+                    esperar "$log" "\[escritorio\] titulo: Dibujos $((cw + 100))x$((ch + 40))" || resultado="FALLO (el programa no recibio WM_SIZE)"
+                    # Archivo > Acerca de... abre el cuadro de diálogo; su OK lo cierra.
+                    monitor "$sock" "mouse_move -2000 -2000" "mouse_move -2000 -2000" "mouse_move $((cx + 20)) $((cy + 10))" "mouse_button 1" "mouse_button 0"
+                    sleep 1
+                    monitor "$sock" "mouse_move 20 23" "mouse_button 1" "mouse_button 0"
+                    if esperar "$log" "\[escritorio\] ventana nueva: Acerca de Dibujos"; then
+                        dlg=$(grep -a -o "ventana nueva: Acerca de Dibujos | cliente [0-9]*,[0-9]*" "$log" | head -1 | sed 's/.*cliente //')
+                        dx=${dlg%,*}; dy=${dlg#*,}
+                        sleep 1
+                        monitor "$sock" "mouse_move -2000 -2000" "mouse_move -2000 -2000" "mouse_move $((dx + 160)) $((dy + 130))" "mouse_button 1" "mouse_button 0"
+                        esperar "$log" "\[escritorio\] titulo: Dialogo: OK" || resultado="FALLO (el OK del cuadro de dialogo no respondio)"
+                    else
+                        resultado="FALLO (el menu no abrio el cuadro de dialogo)"
+                    fi
+                    # Botón verde: agrandar (queda arriba a la izquierda, bajo la barra de 30
+                    # puntos); botón rojo: cerrar.
+                    monitor "$sock" "mouse_move -2000 -2000" "mouse_move -2000 -2000" "mouse_move $((cx + 57)) $((cy - 14))" "mouse_button 1" "mouse_button 0"
+                    esperar "$log" "\[escritorio\] tamano: Dialogo: OK" || resultado="FALLO (el boton verde no agrando la ventana)"
+                    monitor "$sock" "mouse_move -2000 -2000" "mouse_move -2000 -2000" "mouse_move 17 44" "mouse_button 1" "mouse_button 0"
+                    esperar "$log" "(dibujos) termino con codigo 5" || resultado="FALLO (dibujos.exe no termino bien o sus imagenes BMP salieron mal)"
+                else
+                    resultado="FALLO (dibujos.exe no abrio su ventana)"
                 fi
             fi
             teclear "$sock" "texto"

@@ -1,16 +1,25 @@
 LIBRARY gdi32.dll
 EXPORTS
+    BitBlt
+    CreateBitmap
+    CreateCompatibleBitmap
+    CreateCompatibleDC
+    CreateDIBSection
     CreateFontIndirectW
     CreateFontW
     CreatePen
     CreateSolidBrush
+    DeleteDC
     DeleteObject
     Ellipse
     ExtTextOutA
     ExtTextOutW
     GetBkColor
+    GetCurrentObject
     GetDeviceCaps
+    GetObjectA
     GetObjectType
+    GetObjectW
     GetPixel
     GetStockObject
     GetTextColor
@@ -20,6 +29,7 @@ EXPORTS
     GetTextMetricsA
     GetTextMetricsW
     LineTo
+    MoneBitmapFromDIB
     MoneCreateDC
     MoneDeleteDC
     MoneFillRect
@@ -32,8 +42,12 @@ EXPORTS
     SetBkMode
     SetDCBrushColor
     SetDCPenColor
+    SetDIBitsToDevice
     SetPixel
     SetPixelV
+    SetStretchBltMode
     SetTextColor
+    StretchBlt
+    StretchDIBits
     TextOutA
     TextOutW

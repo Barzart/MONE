@@ -90,7 +90,7 @@ The full plan (architecture, stages, tools, license and comparison with ReactOS 
   - The MONE console lives in a window: commands, `cmd.exe` and 7-Zip work there. The keyboard only types into it when it is in front.
   - "Acerca de MONE" (screen, memory, processors) and "Bienvenida" (welcome) windows.
   - The automatic test opens the desktop, drags a window with the mouse, brings the console to the front with a click and returns to text mode.
-  - For now the clock shows the PC's time (UTC) and the green button does not enlarge the window yet.
+  - For now the clock shows the PC's time (UTC).
 
 - **Stage 7, part 2: Windows programs with windows.**
   - Windows programs now open their own windows on the MONE desktop. `ventana.exe` (built with MinGW exactly as for Windows) shows text, shapes, a text box and two buttons.
@@ -99,9 +99,17 @@ The full plan (architecture, stages, tools, license and comparison with ReactOS 
   - The kernel keeps each window's image, sends each program the mouse and keyboard input for its window, and closes its windows when the program ends. The first program with a window opens the desktop by itself.
   - Security: a program can only touch its own windows (8 at most), cannot take the front position or the keyboard away from another window, and the kernel checks every size and address it receives.
   - The automatic test opens `ventana.exe`, types a name, presses "Saludar" (which changes the title) and "Cerrar".
-  - Still missing: resizing windows, menus, dialogs from program resources, and images (BMP).
 
-Next in the plan: more window features (resizing, menus, dialogs, images) for bigger programs and, at the end, MONE 0.1 on USB.
+- **Stage 7, part 3: resizing, menus, dialogs and images.**
+  - Windows can be resized by dragging the bottom-right corner, and the green button enlarges them to the whole desktop (another click restores them). The program receives `WM_SIZE` and repaints.
+  - Menus: the window's menu bar, lists with submenus, check marks (✓ and radio), disabled items, `TrackPopupMenu` for pop-up menus, and menus from program resources (`LoadMenu`).
+  - Dialogs from resources (`DialogBoxParam`, `CreateDialogParam`, `EndDialog`), with Tab, Enter and Esc, plus the List box, Combo box, Radio button and Group box controls.
+  - BMP images (1, 4, 8, 24 and 32 bits) from resources or a file (`LoadBitmap`, `LoadImage`), and in `gdi32.dll` memory drawing (`CreateCompatibleDC`, `CreateDIBSection`), `BitBlt`, `StretchBlt` and `StretchDIBits`.
+  - `dibujos.exe` is the test program: it has a menu, a dialog and images as resources (`.rc`), just like a classic Windows program.
+  - Security: the kernel limits the size and position a program asks for, frameless windows (menus, lists) cannot cover the top bar, and images and dialog templates are read checking every size.
+  - The automatic test resizes `dibujos.exe`, opens its menu, opens the dialog and presses OK, enlarges it with the green button and closes it with the red one. The program also checks the colors of its images.
+
+Next in the plan: bigger Windows programs (for example, Wine's Notepad) and, at the end, MONE 0.1 on USB.
 
 ## Build and test
 

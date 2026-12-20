@@ -14,7 +14,11 @@ extern const uint8_t gfx_font8x16[256 * 16];
 #define FONT_H 16
 #define MAGIC 0x4d4f4e45u /* "MONE" */
 
-enum { T_BRUSH = OBJ_BRUSH, T_PEN = OBJ_PEN, T_FONT = OBJ_FONT, T_DC = OBJ_DC };
+enum { T_BRUSH = OBJ_BRUSH, T_PEN = OBJ_PEN, T_FONT = OBJ_FONT, T_DC = OBJ_DC, T_MEMDC = OBJ_MEMDC,
+       T_BITMAP = OBJ_BITMAP };
+
+#define MAX_BITMAP_SIDE 16384
+#define MAX_BITMAP_PIXELS (64u * 1024 * 1024)
 
 struct gdiobj {
     DWORD magic;
@@ -25,10 +29,24 @@ struct gdiobj {
     int width;   /* Plumas. */
 };
 
+/* Imagen en memoria: puntos de 32 bits; stride en bytes (negativo si las
+ * filas están de abajo hacia arriba, como en las DIB de Windows). */
+struct bitmap {
+    struct gdiobj obj;
+    int w, h;
+    DWORD *top;          /* Primera fila de arriba. */
+    ptrdiff_t stride;
+    void *mem;           /* Lo que hay que liberar (NULL si no es nuestro). */
+    BOOL section;        /* CreateDIBSection: el programa escribe los puntos. */
+    struct dc *selected; /* El DC de memoria que la tiene elegida. */
+};
+
 struct dc {
     struct gdiobj obj;
-    DWORD *bits;
-    int w, h, pitch;
+    DWORD *bits;         /* Primera fila de arriba. */
+    int w, h;
+    ptrdiff_t stride;    /* En bytes. */
+    struct bitmap *bitmap; /* DC de memoria: la imagen elegida. */
     int ox, oy;  /* El punto (0, 0) del DC dentro de la imagen. */
     RECT clip;   /* En puntos de la imagen. */
     COLORREF text, bk;
@@ -38,6 +56,10 @@ struct dc {
 };
 
 static struct gdiobj stock[STOCK_LAST + 1];
+
+#define OBJ_SIZE (sizeof(struct dc) > sizeof(struct bitmap) ? sizeof(struct dc) : sizeof(struct bitmap))
+
+static DWORD *row(struct dc *d, int y) { return (DWORD *)((char *)d->bits + (ptrdiff_t)y * d->stride); }
 
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved) {
     (void)inst; (void)reserved;
@@ -73,12 +95,15 @@ static struct gdiobj *obj(HGDIOBJ h, int type) {
     MEMORY_BASIC_INFORMATION mbi;
     if (VirtualQuery(o, &mbi, sizeof(mbi)) == 0 || mbi.State != MEM_COMMIT
         || !(mbi.Protect & (PAGE_READWRITE | PAGE_EXECUTE_READWRITE))) return NULL;
-    if ((char *)o + sizeof(struct dc) > (char *)mbi.BaseAddress + mbi.RegionSize) return NULL;
+    if ((char *)o + OBJ_SIZE > (char *)mbi.BaseAddress + mbi.RegionSize) return NULL;
     if (o->magic != MAGIC || (type != 0 && o->type != type)) return NULL;
     return o;
 }
 
-static struct dc *getdc(HDC h) { return (struct dc *)obj(h, T_DC); }
+static struct dc *getdc(HDC h) {
+    struct gdiobj *o = obj(h, 0);
+    return o != NULL && (o->type == T_DC || o->type == T_MEMDC) ? (struct dc *)o : NULL;
+}
 
 static BOOL intersect(RECT *out, const RECT *a, const RECT *b) {
     out->left = a->left > b->left ? a->left : b->left;
@@ -99,14 +124,14 @@ static DWORD px(COLORREF c) { return ((DWORD)GetRValue(c) << 16) | ((DWORD)GetGV
 /* ---- Para user32 ---- */
 
 HDC WINAPI MoneCreateDC(DWORD *bits, int w, int h, int pitch, int ox, int oy, const RECT *clip) {
-    struct dc *d = alloc(sizeof(*d));
+    struct dc *d = alloc(OBJ_SIZE);
     if (d == NULL) return NULL;
     d->obj.magic = MAGIC;
     d->obj.type = T_DC;
     d->bits = bits;
     d->w = w;
     d->h = h;
-    d->pitch = pitch;
+    d->stride = (ptrdiff_t)pitch * 4;
     d->ox = ox;
     d->oy = oy;
     RECT all = { 0, 0, w, h };
@@ -124,6 +149,7 @@ HDC WINAPI MoneCreateDC(DWORD *bits, int w, int h, int pitch, int ox, int oy, co
 BOOL WINAPI MoneDeleteDC(HDC h) {
     struct dc *d = getdc(h);
     if (d == NULL) return FALSE;
+    if (d->bitmap != NULL) d->bitmap->selected = NULL;
     d->obj.magic = 0;
     return HeapFree(GetProcessHeap(), 0, d);
 }
@@ -133,8 +159,8 @@ static void fill(struct dc *d, int l, int t, int r, int b, DWORD color) {
     RECT rc = { l + d->ox, t + d->oy, r + d->ox, b + d->oy }, c;
     if (!intersect(&c, &rc, &d->clip)) return;
     for (int y = c.top; y < c.bottom; y++) {
-        DWORD *row = d->bits + (size_t)y * (size_t)d->pitch;
-        for (int x = c.left; x < c.right; x++) row[x] = color;
+        DWORD *r = row(d, y);
+        for (int x = c.left; x < c.right; x++) r[x] = color;
     }
 }
 
@@ -142,7 +168,7 @@ static void dot(struct dc *d, int x, int y, DWORD color) {
     x += d->ox;
     y += d->oy;
     if (x >= d->clip.left && x < d->clip.right && y >= d->clip.top && y < d->clip.bottom) {
-        d->bits[(size_t)y * (size_t)d->pitch + x] = color;
+        row(d, y)[x] = color;
     }
 }
 
@@ -167,7 +193,7 @@ HGDIOBJ WINAPI GetStockObject(int i) {
 }
 
 static HGDIOBJ make(int type, COLORREF c, BOOL null, int width) {
-    struct gdiobj *o = alloc(sizeof(struct dc)); /* Mismo tamaño: obj() lo verifica así. */
+    struct gdiobj *o = alloc(OBJ_SIZE); /* Mismo tamaño: obj() lo verifica así. */
     if (o == NULL) return NULL;
     o->magic = MAGIC;
     o->type = type;
@@ -204,6 +230,20 @@ HGDIOBJ WINAPI SelectObject(HDC h, HGDIOBJ o) {
     case T_BRUSH: old = d->brush; d->brush = g; break;
     case T_PEN: old = d->pen; d->pen = g; break;
     case T_FONT: old = d->font; d->font = g; break;
+    case T_BITMAP: {
+        struct bitmap *b = (struct bitmap *)g;
+        if (d->obj.type != T_MEMDC || (b->selected != NULL && b->selected != d)) return NULL;
+        old = d->bitmap != NULL ? &d->bitmap->obj : NULL;
+        if (d->bitmap != NULL) d->bitmap->selected = NULL;
+        d->bitmap = b;
+        b->selected = d;
+        d->bits = b->top;
+        d->w = b->w;
+        d->h = b->h;
+        d->stride = b->stride;
+        d->clip = (RECT){ 0, 0, b->w, b->h };
+        break;
+    }
     default: return NULL;
     }
     return (HGDIOBJ)old;
@@ -211,8 +251,13 @@ HGDIOBJ WINAPI SelectObject(HDC h, HGDIOBJ o) {
 
 BOOL WINAPI DeleteObject(HGDIOBJ o) {
     struct gdiobj *g = obj(o, 0);
-    if (g == NULL || g->type == T_DC) return FALSE;
+    if (g == NULL || g->type == T_DC || g->type == T_MEMDC) return FALSE;
     if (g->stock) return TRUE;
+    if (g->type == T_BITMAP) {
+        struct bitmap *b = (struct bitmap *)g;
+        if (b->selected != NULL) return FALSE; /* Como en Windows: primero hay que soltarla. */
+        if (b->mem != NULL) VirtualFree(b->mem, 0, MEM_RELEASE);
+    }
     g->magic = 0;
     return HeapFree(GetProcessHeap(), 0, g);
 }
@@ -429,7 +474,7 @@ COLORREF WINAPI GetPixel(HDC h, int x, int y) {
     x += d->ox;
     y += d->oy;
     if (x < d->clip.left || x >= d->clip.right || y < d->clip.top || y >= d->clip.bottom) return CLR_INVALID;
-    DWORD v = d->bits[(size_t)y * (size_t)d->pitch + x];
+    DWORD v = row(d, y)[x];
     return RGB((v >> 16) & 0xff, (v >> 8) & 0xff, v & 0xff);
 }
 
@@ -530,4 +575,323 @@ BOOL WINAPI PatBlt(HDC h, int x, int y, int w, int hh, DWORD rop) {
     else return FALSE;
     fill(d, x, y, x + w, y + hh, c);
     return TRUE;
+}
+
+/* ---- Imágenes ---- */
+
+static DWORD default_pixel;
+static struct bitmap default_bitmap = { { MAGIC, T_BITMAP, TRUE, 0, FALSE, 1 }, 1, 1, &default_pixel, 4, NULL, FALSE, NULL };
+
+
+/* Una imagen nueva de w x h, en blanco y negro (negro). top_down: si no,
+ * las filas quedan de abajo hacia arriba en la memoria, como una DIB. */
+static struct bitmap *new_bitmap(int w, int h, BOOL top_down, BOOL section) {
+    if (w <= 0 || h <= 0 || w > MAX_BITMAP_SIDE || h > MAX_BITMAP_SIDE || (unsigned)w * (unsigned)h > MAX_BITMAP_PIXELS) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    struct bitmap *b = alloc(OBJ_SIZE);
+    if (b == NULL) return NULL;
+    b->mem = VirtualAlloc(NULL, (SIZE_T)w * (SIZE_T)h * 4, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (b->mem == NULL) {
+        HeapFree(GetProcessHeap(), 0, b);
+        return NULL;
+    }
+    b->obj.magic = MAGIC;
+    b->obj.type = T_BITMAP;
+    b->w = w;
+    b->h = h;
+    b->section = section;
+    if (top_down) {
+        b->top = b->mem;
+        b->stride = (ptrdiff_t)w * 4;
+    } else {
+        b->top = (DWORD *)b->mem + (size_t)(h - 1) * (size_t)w;
+        b->stride = -(ptrdiff_t)w * 4;
+    }
+    return b;
+}
+
+HDC WINAPI CreateCompatibleDC(HDC h) {
+    (void)h;
+    struct dc *d = alloc(OBJ_SIZE);
+    if (d == NULL) return NULL;
+    d->obj.magic = MAGIC;
+    d->obj.type = T_MEMDC;
+    d->bits = default_bitmap.top;
+    d->w = 1;
+    d->h = 1;
+    d->stride = 4;
+    d->bitmap = &default_bitmap;
+    d->clip = (RECT){ 0, 0, 1, 1 };
+    d->text = RGB(0, 0, 0);
+    d->bk = RGB(255, 255, 255);
+    d->bkmode = OPAQUE;
+    d->brush = &stock[WHITE_BRUSH];
+    d->pen = &stock[BLACK_PEN];
+    d->font = &stock[SYSTEM_FONT];
+    return (HDC)d;
+}
+
+BOOL WINAPI DeleteDC(HDC h) {
+    struct dc *d = getdc(h);
+    if (d == NULL) return FALSE;
+    if (d->bitmap == &default_bitmap) d->bitmap = NULL;
+    return MoneDeleteDC(h);
+}
+
+HBITMAP WINAPI CreateCompatibleBitmap(HDC h, int w, int hh) {
+    (void)h;
+    struct bitmap *b = new_bitmap(w, hh, TRUE, FALSE);
+    return b ? (HBITMAP)b : NULL;
+}
+
+HBITMAP WINAPI CreateBitmap(int w, int h, UINT planes, UINT bpp, const void *bits) {
+    if (planes != 1) return NULL;
+    struct bitmap *b = new_bitmap(w, h, TRUE, FALSE);
+    if (b == NULL) return NULL;
+    if (bits != NULL) {
+        const BYTE *src = bits;
+        for (int y = 0; y < h; y++) {
+            DWORD *dst = (DWORD *)((char *)b->top + (ptrdiff_t)y * b->stride);
+            if (bpp == 32) {
+                CopyMemory(dst, src + (size_t)y * (size_t)w * 4, (size_t)w * 4);
+            } else if (bpp == 1) { /* Filas alineadas a 2 bytes. */
+                size_t pitch = ((size_t)w + 15) / 16 * 2;
+                for (int x = 0; x < w; x++) dst[x] = (src[(size_t)y * pitch + x / 8] & (0x80 >> (x % 8))) ? 0xffffff : 0;
+            }
+        }
+    }
+    return (HBITMAP)b;
+}
+
+/* Lee una DIB (encabezado, colores y puntos) y la pasa a 32 bits. size: los
+ * bytes que hay desde info (para no leer de más); bits NULL = los puntos
+ * siguen a los colores. */
+static struct bitmap *from_dib(const BITMAPINFO *info, size_t size, const void *bits, size_t bits_size) {
+    if (info == NULL || size < sizeof(BITMAPINFOHEADER)) return NULL;
+    BITMAPINFOHEADER hd;
+    CopyMemory(&hd, info, sizeof(hd));
+    if (hd.biSize < sizeof(BITMAPINFOHEADER) || hd.biSize > size || hd.biPlanes != 1) return NULL;
+    int w = hd.biWidth, h = hd.biHeight;
+    BOOL top_down = h < 0;
+    if (h == (int)0x80000000) return NULL;
+    if (top_down) h = -h;
+    int bpp = hd.biBitCount;
+    if (bpp != 1 && bpp != 4 && bpp != 8 && bpp != 24 && bpp != 32) return NULL;
+    if (hd.biCompression != BI_RGB && !(hd.biCompression == BI_BITFIELDS && bpp == 32)) return NULL;
+    size_t colors = 0;
+    if (bpp <= 8) colors = hd.biClrUsed != 0 && hd.biClrUsed < (1u << bpp) ? hd.biClrUsed : (1u << bpp);
+    size_t table = hd.biSize + (hd.biCompression == BI_BITFIELDS && hd.biSize == sizeof(BITMAPINFOHEADER) ? 12 : 0);
+    if (table + colors * 4 > size) return NULL;
+    const RGBQUAD *pal = (const RGBQUAD *)((const BYTE *)info + table);
+    if (bits == NULL) {
+        bits = (const BYTE *)info + table + colors * 4;
+        bits_size = size - table - colors * 4;
+    }
+    struct bitmap *b = new_bitmap(w, h, TRUE, FALSE);
+    if (b == NULL) return NULL;
+    size_t stride = (((size_t)w * (size_t)bpp + 31) / 32) * 4;
+    if (stride * (size_t)h > bits_size) {
+        b->selected = NULL;
+        VirtualFree(b->mem, 0, MEM_RELEASE);
+        HeapFree(GetProcessHeap(), 0, b);
+        return NULL;
+    }
+    for (int y = 0; y < h; y++) {
+        const BYTE *src = (const BYTE *)bits + (size_t)(top_down ? y : h - 1 - y) * stride;
+        DWORD *dst = (DWORD *)((char *)b->top + (ptrdiff_t)y * b->stride);
+        for (int x = 0; x < w; x++) {
+            DWORD v;
+            if (bpp == 32) v = ((const DWORD *)src)[x] & 0xffffff;
+            else if (bpp == 24) v = ((DWORD)src[x * 3 + 2] << 16) | ((DWORD)src[x * 3 + 1] << 8) | src[x * 3];
+            else {
+                size_t i = bpp == 8 ? src[x] : bpp == 4 ? (src[x / 2] >> (x % 2 ? 0 : 4)) & 15 : (src[x / 8] >> (7 - x % 8)) & 1;
+                if (i >= colors) i = 0;
+                v = ((DWORD)pal[i].rgbRed << 16) | ((DWORD)pal[i].rgbGreen << 8) | pal[i].rgbBlue;
+            }
+            dst[x] = v;
+        }
+    }
+    return b;
+}
+
+HBITMAP WINAPI MoneBitmapFromDIB(const BITMAPINFO *info, SIZE_T size) {
+    return (HBITMAP)from_dib(info, size, NULL, 0);
+}
+
+HBITMAP WINAPI CreateDIBSection(HDC h, const BITMAPINFO *info, UINT usage, void **bits, HANDLE section, DWORD offset) {
+    (void)h; (void)usage; (void)offset;
+    if (bits != NULL) *bits = NULL;
+    if (info == NULL || section != NULL) return NULL;
+    const BITMAPINFOHEADER *hd = &info->bmiHeader;
+    /* Solo 32 bits por punto: el programa escribe directo en la memoria. */
+    if (hd->biBitCount != 32 || (hd->biCompression != BI_RGB && hd->biCompression != BI_BITFIELDS)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    int w = hd->biWidth, hh = hd->biHeight;
+    if (hh == (int)0x80000000) return NULL;
+    struct bitmap *b = new_bitmap(w, hh < 0 ? -hh : hh, hh < 0, TRUE);
+    if (b == NULL) return NULL;
+    if (bits != NULL) *bits = b->mem;
+    return (HBITMAP)b;
+}
+
+int WINAPI GetObjectW(HGDIOBJ h, int size, LPVOID out) {
+    struct gdiobj *g = obj(h, 0);
+    if (g == NULL) return 0;
+    if (g->type == T_BITMAP) {
+        struct bitmap *b = (struct bitmap *)g;
+        BITMAP bm = { 0, b->w, b->h, b->w * 4, 1, 32, b->section ? b->mem : NULL };
+        if (out == NULL) return b->section ? sizeof(DIBSECTION) : sizeof(BITMAP);
+        if (b->section && size >= (int)sizeof(DIBSECTION)) {
+            DIBSECTION ds;
+            ZeroMemory(&ds, sizeof(ds));
+            ds.dsBm = bm;
+            ds.dsBmih.biSize = sizeof(BITMAPINFOHEADER);
+            ds.dsBmih.biWidth = b->w;
+            ds.dsBmih.biHeight = b->stride < 0 ? b->h : -b->h;
+            ds.dsBmih.biPlanes = 1;
+            ds.dsBmih.biBitCount = 32;
+            CopyMemory(out, &ds, sizeof(ds));
+            return sizeof(DIBSECTION);
+        }
+        if (size < (int)sizeof(BITMAP)) return 0;
+        CopyMemory(out, &bm, sizeof(bm));
+        return sizeof(BITMAP);
+    }
+    if (g->type == T_BRUSH && out != NULL && size >= (int)sizeof(LOGBRUSH)) {
+        LOGBRUSH lb = { g->null ? BS_NULL : BS_SOLID, g->color, 0 };
+        CopyMemory(out, &lb, sizeof(lb));
+        return sizeof(LOGBRUSH);
+    }
+    if (g->type == T_PEN && out != NULL && size >= (int)sizeof(LOGPEN)) {
+        LOGPEN lp = { g->null ? PS_NULL : PS_SOLID, { g->width, 0 }, g->color };
+        CopyMemory(out, &lp, sizeof(lp));
+        return sizeof(LOGPEN);
+    }
+    return 0;
+}
+
+int WINAPI GetObjectA(HGDIOBJ h, int size, LPVOID out) { return GetObjectW(h, size, out); }
+
+HGDIOBJ WINAPI GetCurrentObject(HDC h, UINT type) {
+    struct dc *d = getdc(h);
+    if (d == NULL) return NULL;
+    switch (type) {
+    case OBJ_BRUSH: return (HGDIOBJ)d->brush;
+    case OBJ_PEN: return (HGDIOBJ)d->pen;
+    case OBJ_FONT: return (HGDIOBJ)d->font;
+    case OBJ_BITMAP: return (HGDIOBJ)d->bitmap;
+    default: return NULL;
+    }
+}
+
+static DWORD rop_mix(DWORD dst, DWORD src, DWORD rop) {
+    switch (rop) {
+    case SRCCOPY: return src;
+    case SRCPAINT: return dst | src;
+    case SRCAND: return dst & src;
+    case SRCINVERT: return dst ^ src;
+    case NOTSRCCOPY: return ~src & 0xffffff;
+    case DSTINVERT: return ~dst & 0xffffff;
+    case BLACKNESS: return 0;
+    case WHITENESS: return 0xffffff;
+    default: return src;
+    }
+}
+
+/* Copia (y estira, si hace falta) de src a dst, punto por punto. */
+static BOOL blit(struct dc *d, int x, int y, int w, int h, struct dc *s, int sx, int sy, int sw, int sh, DWORD rop) {
+    if (w == 0 || h == 0 || sw == 0 || sh == 0) return TRUE;
+    if (w < 0 || h < 0 || sw < 0 || sh < 0 || w > MAX_BITMAP_SIDE || h > MAX_BITMAP_SIDE) return FALSE;
+    for (int j = 0; j < h; j++) {
+        int dy = y + j + d->oy;
+        if (dy < d->clip.top || dy >= d->clip.bottom) continue;
+        int syy = sy + (int)((long long)j * sh / h) + (s ? s->oy : 0);
+        DWORD *out = row(d, dy);
+        const DWORD *in = NULL;
+        if (s != NULL) {
+            if (syy < s->clip.top || syy >= s->clip.bottom) continue;
+            in = row(s, syy);
+        }
+        for (int i = 0; i < w; i++) {
+            int dx = x + i + d->ox;
+            if (dx < d->clip.left || dx >= d->clip.right) continue;
+            DWORD v = 0;
+            if (s != NULL) {
+                int sxx = sx + (int)((long long)i * sw / w) + s->ox;
+                if (sxx < s->clip.left || sxx >= s->clip.right) continue;
+                v = in[sxx];
+            }
+            out[dx] = rop_mix(out[dx], v, rop);
+        }
+    }
+    return TRUE;
+}
+
+BOOL WINAPI BitBlt(HDC dst, int x, int y, int w, int h, HDC src, int sx, int sy, DWORD rop) {
+    struct dc *d = getdc(dst), *s = getdc(src);
+    if (d == NULL) return FALSE;
+    if (rop == PATCOPY || rop == BLACKNESS || rop == WHITENESS) return PatBlt(dst, x, y, w, h, rop);
+    if (s == NULL) return FALSE;
+    return blit(d, x, y, w, h, s, sx, sy, w, h, rop);
+}
+
+BOOL WINAPI StretchBlt(HDC dst, int x, int y, int w, int h, HDC src, int sx, int sy, int sw, int sh, DWORD rop) {
+    struct dc *d = getdc(dst), *s = getdc(src);
+    if (d == NULL || s == NULL) return FALSE;
+    return blit(d, x, y, w, h, s, sx, sy, sw, sh, rop);
+}
+
+int WINAPI SetStretchBltMode(HDC h, int mode) { (void)h; (void)mode; return COLORONCOLOR; }
+
+int WINAPI StretchDIBits(HDC dst, int x, int y, int w, int h, int sx, int sy, int sw, int sh, const void *bits,
+                         const BITMAPINFO *info, UINT usage, DWORD rop) {
+    (void)usage;
+    struct dc *d = getdc(dst);
+    if (d == NULL || info == NULL || bits == NULL) return 0;
+    const BITMAPINFOHEADER *hd = &info->bmiHeader;
+    int rows = hd->biHeight < 0 ? -hd->biHeight : hd->biHeight;
+    size_t stride = (((size_t)hd->biWidth * hd->biBitCount + 31) / 32) * 4;
+    size_t colors = hd->biBitCount <= 8 ? (hd->biClrUsed ? hd->biClrUsed : (1u << hd->biBitCount)) : 0;
+    if (colors > 256) return 0;
+    struct bitmap *b = from_dib(info, hd->biSize + colors * 4 + (hd->biCompression == BI_BITFIELDS ? 12 : 0), bits,
+                                stride * (size_t)rows);
+    if (b == NULL) return 0;
+    struct dc tmp;
+    ZeroMemory(&tmp, sizeof(tmp));
+    tmp.bits = b->top;
+    tmp.w = b->w;
+    tmp.h = b->h;
+    tmp.stride = b->stride;
+    tmp.clip = (RECT){ 0, 0, b->w, b->h };
+    /* (sx, sy) cuentan desde abajo en una DIB de abajo hacia arriba. */
+    if (hd->biHeight > 0) sy = b->h - sy - sh;
+    blit(d, x, y, w, h, &tmp, sx, sy, sw, sh, rop);
+    VirtualFree(b->mem, 0, MEM_RELEASE);
+    HeapFree(GetProcessHeap(), 0, b);
+    return sh;
+}
+
+int WINAPI SetDIBitsToDevice(HDC dst, int x, int y, DWORD w, DWORD h, int sx, int sy, UINT start, UINT lines,
+                             const void *bits, const BITMAPINFO *info, UINT usage) {
+    (void)start; (void)lines;
+    if (w > MAX_BITMAP_SIDE || h > MAX_BITMAP_SIDE) return 0;
+    return StretchDIBits(dst, x, y, (int)w, (int)h, sx, sy, (int)w, (int)h, bits, info, usage, SRCCOPY);
+}
+
+/* Sin biblioteca de C: el compilador las usa para copiar estructuras. */
+void *memcpy(void *d, const void *src, size_t n) {
+    unsigned char *a = d;
+    const unsigned char *b = src;
+    while (n--) *a++ = *b++;
+    return d;
+}
+
+void *memset(void *d, int c, size_t n) {
+    unsigned char *a = d;
+    while (n--) *a++ = (unsigned char)c;
+    return d;
 }

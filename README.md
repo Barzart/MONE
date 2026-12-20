@@ -90,7 +90,7 @@ El plan completo (arquitectura, etapas, herramientas, licencia y comparación co
   - La consola de MONE vive en una ventana: ahí funcionan los comandos, `cmd.exe` y 7-Zip. El teclado solo le escribe cuando está al frente.
   - Ventanas "Acerca de MONE" (pantalla, memoria, procesadores) y "Bienvenida".
   - La prueba automática abre el escritorio, arrastra una ventana con el mouse, trae la consola al frente con un clic y vuelve al texto.
-  - Por ahora el reloj muestra la hora de la PC (UTC) y el botón verde todavía no agranda la ventana.
+  - Por ahora el reloj muestra la hora de la PC (UTC).
 
 - **Etapa 7, parte 2: programas de Windows con ventanas.**
   - Los programas de Windows ya abren sus propias ventanas en el escritorio de MONE. `ventana.exe` (compilado con MinGW igual que para Windows) muestra texto, figuras, una casilla para escribir y dos botones.
@@ -99,9 +99,17 @@ El plan completo (arquitectura, etapas, herramientas, licencia y comparación co
   - El kernel guarda la imagen de cada ventana, le manda al programa el mouse y el teclado de su ventana y cierra sus ventanas cuando el programa termina. El primer programa con ventana abre el escritorio solo.
   - Seguridad: un programa solo puede tocar sus propias ventanas (máximo 8), no puede quitarle el frente ni el teclado a otra ventana, y el kernel revisa cada tamaño y dirección que le pasa.
   - La prueba automática abre `ventana.exe`, escribe un nombre, aprieta "Saludar" (cambia el título) y "Cerrar".
-  - Todavía falta: cambiar el tamaño de una ventana, menús, cuadros de diálogo de los recursos del programa e imágenes (BMP).
 
-Siguiente según el plan: más funciones de ventanas (tamaño, menús, diálogos, imágenes) para programas más grandes y, al final, MONE 0.1 en USB.
+- **Etapa 7, parte 3: tamaño, menús, cuadros de diálogo e imágenes.**
+  - Las ventanas cambian de tamaño arrastrando la esquina de abajo a la derecha, y el botón verde las agranda a todo el escritorio (otro clic las devuelve). El programa recibe `WM_SIZE` y vuelve a pintar.
+  - Menús: la barra de menú de la ventana, listas con submenús, marcas (✓ y opción única), opciones apagadas, `TrackPopupMenu` para menús emergentes, y menús desde los recursos del programa (`LoadMenu`).
+  - Cuadros de diálogo desde los recursos (`DialogBoxParam`, `CreateDialogParam`, `EndDialog`), con Tab, Intro y Esc, y los controles Lista, Lista desplegable, Botón de opción y Marco de grupo.
+  - Imágenes BMP (1, 4, 8, 24 y 32 bits) desde los recursos o un archivo (`LoadBitmap`, `LoadImage`), y en `gdi32.dll` dibujos en memoria (`CreateCompatibleDC`, `CreateDIBSection`), `BitBlt`, `StretchBlt` y `StretchDIBits`.
+  - `dibujos.exe` es el programa de prueba: tiene menú, un cuadro de diálogo e imágenes como recursos (`.rc`), igual que un programa de Windows de siempre.
+  - Seguridad: el kernel limita el tamaño y la posición que pide un programa, las ventanas sin marco (menús, listas) no pueden tapar la barra de arriba, y las imágenes y plantillas de diálogo se leen revisando cada tamaño.
+  - La prueba automática cambia el tamaño de `dibujos.exe`, abre su menú, abre el cuadro de diálogo y aprieta OK, la agranda con el botón verde y la cierra con el rojo. El programa también revisa los colores de sus imágenes.
+
+Siguiente según el plan: programas de Windows más grandes (por ejemplo, el Bloc de notas de Wine) y, al final, MONE 0.1 en USB.
 
 ## Compilar y probar
 

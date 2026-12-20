@@ -15,8 +15,9 @@
 #define MUI_PRESENT    0x4d04 /* struct mui_present * */
 #define MUI_GET_EVENT  0x4d05 /* struct mui_event *: 0, o 0x102 si no hubo. */
 #define MUI_INFO       0x4d06 /* struct mui_window *: id 0 = la pantalla. */
+#define MUI_SET_RECT   0x4d07 /* struct mui_window *: id, x, y, w, h (posición MUI_AUTO_POS = no moverla). */
 #define MUI_FIRST      MUI_CREATE
-#define MUI_LAST       MUI_INFO
+#define MUI_LAST       MUI_SET_RECT
 
 #define MUI_MAX_TITLE  63     /* Letras (UTF-16) del título. */
 #define MUI_AUTO_POS   (-32768)
@@ -28,7 +29,12 @@ struct mui_window {
     int32_t x, y, w, h;
     uint32_t title_len;
     uint64_t title;           /* UTF-16 */
+    uint32_t flags;           /* MUI_FLAG_* (al crear); en MUI_INFO, si está agrandada. */
+    uint32_t reserved;
 };
+
+#define MUI_FLAG_POPUP  1     /* Sin marco ni barra: menús y listas que se despliegan. */
+#define MUI_FLAG_FIXED  2     /* Quien usa la PC no le puede cambiar el tamaño. */
 
 /* Copia el rectángulo (x, y, w, h) de la imagen del programa a la ventana.
  * pixels apunta al punto (0, 0) del área de adentro; pitch en puntos. */
@@ -47,6 +53,7 @@ struct mui_present {
 #define MUI_EV_CLOSE  6  /* Clic en el botón rojo. */
 #define MUI_EV_FOCUS  7
 #define MUI_EV_BLUR   8
+#define MUI_EV_SIZE   9  /* El área de adentro cambió: x, y = ancho y alto nuevos. */
 
 #define MUI_BUTTON_LEFT   1
 #define MUI_BUTTON_RIGHT  2

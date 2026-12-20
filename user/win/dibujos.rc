@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Recursos de dibujos.exe: menú, cuadro de diálogo e imágenes.
+#include <windows.h>
+#include "dibujos.h"
+
+ID_MENU MENU
+BEGIN
+    POPUP "&Archivo"
+    BEGIN
+        MENUITEM "&Acerca de...", ID_ACERCA
+        MENUITEM SEPARATOR
+        MENUITEM "&Salir", ID_SALIR
+    END
+    POPUP "&Ver"
+    BEGIN
+        MENUITEM "&Cuadricula", ID_CUADRICULA, CHECKED
+        POPUP "&Imagen"
+        BEGIN
+            MENUITEM "&Normal", ID_NORMAL
+            MENUITEM "&Grande", ID_GRANDE
+        END
+    END
+END
+
+ID_DIALOGO DIALOGEX 0, 0, 160, 80
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Acerca de Dibujos"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "Dibujos de MONE 1.0", -1, 8, 6, 140, 9
+    LISTBOX ID_LISTA, 8, 18, 70, 34, LBS_NOTIFY | WS_BORDER | WS_TABSTOP
+    AUTOCHECKBOX "Mostrar", ID_MOSTRAR, 86, 18, 66, 10, WS_TABSTOP
+    COMBOBOX ID_COMBO, 86, 32, 66, 60, CBS_DROPDOWNLIST | WS_TABSTOP
+    DEFPUSHBUTTON "OK", IDOK, 55, 58, 50, 14
+END
+
+ID_COLORES BITMAP "colores24.bmp"
+ID_TABLERO BITMAP "paleta8.bmp"
