@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo/mone-coral-oscuro.svg">
+    <img src="docs/logo/mone-coral-claro.svg" alt="MONE" width="360">
+  </picture>
+</p>
+
 # MONE
 
 *Español · [English](README.en.md)*
