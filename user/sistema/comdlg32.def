@@ -1,0 +1,15 @@
+LIBRARY comdlg32.dll
+EXPORTS
+    CommDlgExtendedError
+    GetOpenFileNameW
+    GetSaveFileNameW
+    GetOpenFileNameA
+    GetSaveFileNameA
+    GetFileTitleW
+    GetFileTitleA
+    FindTextW
+    ReplaceTextW
+    ChooseFontW
+    PrintDlgW
+    PrintDlgA
+    PageSetupDlgW

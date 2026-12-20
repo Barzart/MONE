@@ -41,10 +41,11 @@ DISK_ONLY_PROGS := saludo archivos
 WINE_VERSION := 11.0
 WINE_DIR := $(BUILD)/wine
 WINE_DLLS := ntdll kernelbase kernel32 msvcrt ucrtbase apisetschema advapi32 sechost cryptbase
-WINE_PROGS := cmd
+WINE_PROGS := cmd notepad
 # DLL propias de MONE (user/sistema/): user32 y gdi32 con las ventanas, y
-# shell32 y oleaut32 mínimas para los programas de consola.
-MONE_DLLS := user32 gdi32 shell32 oleaut32
+# shell32, oleaut32, shlwapi, comctl32 y comdlg32 para los programas (como el
+# Bloc de notas de Wine).
+MONE_DLLS := user32 gdi32 shell32 oleaut32 shlwapi comctl32 comdlg32
 MONE_DLL_FILES := $(patsubst %,$(BUILD)/sistema/%.dll,$(MONE_DLLS))
 # 7-Zip de consola (7za.exe): un programa real de Windows para probar MONE.
 SEVENZIP_VERSION := 26.00
@@ -136,7 +137,7 @@ $(BUILD)/user/%.elf: user/%.c user/lib/mone.c user/lib/mone.h user/user.ld
 	$(LD) -nostdlib -static -z max-page-size=0x1000 -T user/user.ld \
 	    $(BUILD)/user/$*.o $(BUILD)/user/$*-mone.o -o $@
 
-$(WINE_STAMP): scripts/build-wine.sh
+$(WINE_STAMP): scripts/build-wine.sh $(wildcard scripts/wine-parches/*.patch)
 	./scripts/build-wine.sh $(WINE_VERSION) $(WINE_DIR)
 
 wine: $(WINE_STAMP)
@@ -159,15 +160,21 @@ $(BUILD)/sistema/libgdi32mone.a: user/sistema/gdi32.def
 	@mkdir -p $(dir $@)
 	x86_64-w64-mingw32-dlltool -d $< -l $@
 
-$(BUILD)/sistema/user32.dll: user/sistema/user32.c user/sistema/ventanas.c user/sistema/menus.c user/sistema/dialogos.c user/sistema/user32_int.h user/sistema/user32.def user/sistema/gdi_mone.h kernel/src/moneui.h $(BUILD)/sistema/libgdi32mone.a
+$(BUILD)/sistema/user32.dll: user/sistema/user32.c user/sistema/ventanas.c user/sistema/menus.c user/sistema/dialogos.c user/sistema/edicion.c user/sistema/portapapeles.c user/sistema/otros.c user/sistema/user32_int.h user/sistema/user32.def user/sistema/gdi_mone.h kernel/src/moneui.h $(BUILD)/sistema/libgdi32mone.a
 	@mkdir -p $(dir $@)
-	$(WIN_CC) $(MONE_DLL_CFLAGS) user/sistema/user32.c user/sistema/ventanas.c user/sistema/menus.c user/sistema/dialogos.c user/sistema/user32.def $(BUILD)/sistema/libgdi32mone.a -lkernel32 -o $@
+	$(WIN_CC) $(MONE_DLL_CFLAGS) user/sistema/user32.c user/sistema/ventanas.c user/sistema/menus.c user/sistema/dialogos.c user/sistema/edicion.c user/sistema/portapapeles.c user/sistema/otros.c user/sistema/user32.def $(BUILD)/sistema/libgdi32mone.a -lkernel32 -o $@
 	x86_64-w64-mingw32-strip $@
 
-# Las demás DLL propias se enlazan sin biblioteca de C, solo con kernel32.
+# Las demás DLL propias se enlazan sin biblioteca de C, con kernel32 y lo
+# que pida cada una.
+DLL_LIBS_shell32 := -luser32
+DLL_LIBS_shlwapi := -luser32 -ladvapi32
+DLL_LIBS_comctl32 := -luser32 $(BUILD)/sistema/libgdi32mone.a
+DLL_LIBS_comdlg32 := -luser32 $(BUILD)/sistema/libgdi32mone.a -lshlwapi
+$(BUILD)/sistema/comctl32.dll $(BUILD)/sistema/comdlg32.dll: $(BUILD)/sistema/libgdi32mone.a
 $(BUILD)/sistema/%.dll: user/sistema/%.c user/sistema/%.def
 	@mkdir -p $(dir $@)
-	$(WIN_CC) -O2 -Wall -Wextra -shared -nostdlib -e DllMain $< user/sistema/$*.def -lkernel32 -o $@
+	$(WIN_CC) -O2 -Wall -Wextra -Ikernel/src -Iuser/sistema -shared -nostdlib -e DllMain $< user/sistema/$*.def $(DLL_LIBS_$*) -lkernel32 -o $@
 	x86_64-w64-mingw32-strip $@
 
 # Los .exe se enlazan con las bibliotecas de importación de MinGW: así son

@@ -140,3 +140,44 @@ int WINAPI SHFileOperationW(SHFILEOPSTRUCTW *op) {
     if (err) SetLastError(err);
     return (int)err;
 }
+
+/* ---- Arrastrar archivos a una ventana: todavía no hay ---- */
+
+void WINAPI DragAcceptFiles(HWND h, BOOL accept) { (void)h; (void)accept; }
+void WINAPI DragFinish(HDROP drop) { (void)drop; }
+
+UINT WINAPI DragQueryFileW(HDROP drop, UINT i, LPWSTR out, UINT n) {
+    (void)drop; (void)i;
+    if (out != NULL && n > 0) out[0] = 0;
+    return 0;
+}
+
+BOOL WINAPI DragQueryPoint(HDROP drop, POINT *p) {
+    (void)drop;
+    if (p != NULL) p->x = p->y = 0;
+    return FALSE;
+}
+
+/* "Acerca de" de un programa: un cuadro con su nombre y el de MONE. */
+INT WINAPI ShellAboutW(HWND h, LPCWSTR app, LPCWSTR other, HICON icon) {
+    (void)icon;
+    WCHAR text[600];
+    WCHAR name[128];
+    int n = 0;
+    /* app puede ser "Título#Nombre": se usa lo que va después del #. */
+    LPCWSTR p = app != NULL ? app : L"";
+    for (LPCWSTR q = p; *q; q++) if (*q == '#') { p = q + 1; break; }
+    while (p[n] && n < 127) { name[n] = p[n]; n++; }
+    name[n] = 0;
+    wsprintfW(text, L"%s\n\nFunciona en MONE, sistema operativo libre.\n%s", name, other != NULL ? other : L"");
+    return MessageBoxW(h, text, name[0] ? name : L"MONE", MB_OK | MB_ICONINFORMATION);
+}
+
+INT WINAPI ShellAboutA(HWND h, LPCSTR app, LPCSTR other, HICON icon) {
+    WCHAR a[128], o[256];
+    MultiByteToWideChar(CP_ACP, 0, app != NULL ? app : "", -1, a, 128);
+    MultiByteToWideChar(CP_ACP, 0, other != NULL ? other : "", -1, o, 256);
+    a[127] = 0;
+    o[255] = 0;
+    return ShellAboutW(h, a, o, icon);
+}

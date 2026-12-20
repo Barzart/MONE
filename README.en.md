@@ -115,7 +115,17 @@ The full plan (architecture, stages, tools, license and comparison with ReactOS 
   - The desktop uses it in the top bar, window titles, clock, dock and "Acerca de".
   - Windows programs use it too: `gdi32.dll` draws and measures text with it (`GetTextExtentPoint32`, `GetTextMetrics`, `DrawText`), and `CreateFont` picks size and weight. Fixed-width fonts (Courier, Consolas) and the console keep the 8x16 font.
 
-Next in the plan: bigger Windows programs (for example, Wine's Notepad) and, at the end, MONE 0.1 on USB.
+- **Notepad runs on MONE.**
+  - Wine's Notepad (`notepad.exe`) opens in Spanish: you can type, copy and paste, find and replace, change the font, and open and save files.
+  - Full keyboard for programs: arrows, Home, End, Delete, Page Up, Page Down, and shortcuts with Ctrl and Option (Alt), such as Ctrl+S or Ctrl+C (`TranslateAccelerator`, `GetKeyState`).
+  - A system clipboard shared between programs (`OpenClipboard`, `SetClipboardData`, `GetClipboardData`), up to 4 MiB.
+  - A full text box (`Edit`): multiple lines, word wrap, mouse and keyboard selection, scroll bars, undo and the `EM_*` messages.
+  - New DLLs of MONE's own: `comdlg32.dll` with the Open, Save As, Find, Replace and Font dialogs (no printing yet: MONE says there are no printers yet), `comctl32.dll` with the status bar, and `shlwapi.dll` with string and path functions.
+  - Wine is now built with its translations (`gettext`), so its programs show up in Spanish.
+  - A small fix to Wine's Notepad (`scripts/wine-parches/`): "Replace All" never stopped once the text was no longer found.
+  - The automatic test opens Notepad, types, copies and pastes, saves with Ctrl+S in "Save As", closes it with the red button and checks the saved file.
+
+Next in the plan: more big Windows programs and, at the end, MONE 0.1 on USB.
 
 ## Build and test
 
@@ -149,7 +159,8 @@ The `build/mone.iso` image can also be written to a USB stick to try on a real P
 | `kernel/linker.ld` | How the kernel is placed in memory |
 | `limine.conf` | Bootloader configuration |
 | `user/win/` | Windows test programs (`.exe`), built with MinGW |
-| `user/sistema/` | MONE's own minimal DLLs (`user32`, `shell32`, `oleaut32`) |
+| `user/sistema/` | MONE's own DLLs (`user32`, `gdi32`, `comdlg32`, `comctl32`, `shlwapi`, `shell32`, `oleaut32`) |
+| `scripts/wine-parches/` | Small fixes to Wine programs |
 | `fonts/` | MONE Letra, the system font (SIL OFL 1.1) |
 | `scripts/` | Dependency downloads, Wine and 7-Zip builds, and the boot test |
 | `docs/` | Plan and documentation |
@@ -162,4 +173,4 @@ The `build/mone.iso` image can also be written to a USB stick to try on a real P
 
 ## License
 
-MONE is free software under the **GPL-2.0-or-later** license (see [LICENSE](LICENSE)). User libraries added later will use **LGPL-2.1-or-later**, so any program can run on top of them. External dependencies have their own free licenses: Limine and limine-protocol (BSD-2-Clause and 0BSD), flanterm (BSD-2-Clause), Wine (**LGPL-2.1-or-later**) and 7-Zip (**LGPL-2.1-or-later**, with BSD-3-Clause and BSD-2-Clause parts; its license is copied to the disk as `/programas/7za-licencia.txt`). MONE's own DLLs in `user/sistema/` use **LGPL-2.1-or-later**. MONE Letra (`fonts/`, based on Red Hat's Liberation Sans and Liberation Serif) uses the **SIL Open Font License 1.1**; its license is copied to the disk as `/sistema/letra-licencia.txt`. For what MONE Letra lacks (the console, fixed-width fonts), the system uses flanterm's 8x16 font (BSD-2-Clause, Copyright (C) 2022-2026 Mintsuki and contributors). Wine's DLLs are built from their public source code (`scripts/build-wine.sh`) and copied to the disk unchanged; anyone who distributes a MONE disk with them must also offer that source code, as the LGPL requires.
+MONE is free software under the **GPL-2.0-or-later** license (see [LICENSE](LICENSE)). User libraries added later will use **LGPL-2.1-or-later**, so any program can run on top of them. External dependencies have their own free licenses: Limine and limine-protocol (BSD-2-Clause and 0BSD), flanterm (BSD-2-Clause), Wine (**LGPL-2.1-or-later**) and 7-Zip (**LGPL-2.1-or-later**, with BSD-3-Clause and BSD-2-Clause parts; its license is copied to the disk as `/programas/7za-licencia.txt`). MONE's own DLLs in `user/sistema/` use **LGPL-2.1-or-later**. MONE Letra (`fonts/`, based on Red Hat's Liberation Sans and Liberation Serif) uses the **SIL Open Font License 1.1**; its license is copied to the disk as `/sistema/letra-licencia.txt`. For what MONE Letra lacks (the console, fixed-width fonts), the system uses flanterm's 8x16 font (BSD-2-Clause, Copyright (C) 2022-2026 Mintsuki and contributors). Wine's DLLs are built from their public source code (`scripts/build-wine.sh`) and copied to the disk unchanged (Notepad carries a small fix, in `scripts/wine-parches/`); anyone who distributes a MONE disk with them must also offer that source code, as the LGPL requires.

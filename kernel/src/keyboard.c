@@ -108,10 +108,68 @@ static const struct layout *current = &latam;
 
 static volatile char buffer[BUFFER_SIZE];
 static volatile uint32_t head, tail;
-static bool shift, caps_lock, altgr, extended;
+static bool shift, caps_lock, altgr, extended, ctrl, alt, mone_key;
+
+/* Teclas y texto para las ventanas de programas (solo con el escritorio). */
+static volatile uint32_t events[BUFFER_SIZE];
+static volatile uint32_t ev_head, ev_tail;
+
+static void push_event(uint32_t e) {
+    if (!desktop_active()) return;
+    uint32_t next = (ev_head + 1) % BUFFER_SIZE;
+    if (next == ev_tail) return;
+    events[ev_head] = e;
+    ev_head = next;
+}
+
+static uint32_t mods(void) {
+    return (shift ? KEY_MOD_SHIFT : 0) | (ctrl ? KEY_MOD_CTRL : 0) | (alt ? KEY_MOD_ALT : 0)
+         | (altgr ? KEY_MOD_ALTGR : 0) | (mone_key ? KEY_MOD_MONE : 0);
+}
+
+/* Código de tecla (VK_ de Windows) de cada código del juego 1. */
+static const uint8_t vk_normal[0x59] = {
+    [0x01] = 0x1b, [0x02] = '1', [0x03] = '2', [0x04] = '3', [0x05] = '4', [0x06] = '5', [0x07] = '6',
+    [0x08] = '7', [0x09] = '8', [0x0a] = '9', [0x0b] = '0', [0x0c] = 0xbd, [0x0d] = 0xbb, [0x0e] = 0x08,
+    [0x0f] = 0x09, [0x10] = 'Q', [0x11] = 'W', [0x12] = 'E', [0x13] = 'R', [0x14] = 'T', [0x15] = 'Y',
+    [0x16] = 'U', [0x17] = 'I', [0x18] = 'O', [0x19] = 'P', [0x1a] = 0xdb, [0x1b] = 0xdd, [0x1c] = 0x0d,
+    [0x1d] = 0x11, [0x1e] = 'A', [0x1f] = 'S', [0x20] = 'D', [0x21] = 'F', [0x22] = 'G', [0x23] = 'H',
+    [0x24] = 'J', [0x25] = 'K', [0x26] = 'L', [0x27] = 0xba, [0x28] = 0xde, [0x29] = 0xc0, [0x2a] = 0x10,
+    [0x2b] = 0xdc, [0x2c] = 'Z', [0x2d] = 'X', [0x2e] = 'C', [0x2f] = 'V', [0x30] = 'B', [0x31] = 'N',
+    [0x32] = 'M', [0x33] = 0xbc, [0x34] = 0xbe, [0x35] = 0xbf, [0x36] = 0x10, [0x37] = 0x6a, [0x38] = 0x12,
+    [0x39] = ' ', [0x3a] = 0x14, [0x3b] = 0x70, [0x3c] = 0x71, [0x3d] = 0x72, [0x3e] = 0x73, [0x3f] = 0x74,
+    [0x40] = 0x75, [0x41] = 0x76, [0x42] = 0x77, [0x43] = 0x78, [0x44] = 0x79, [0x45] = 0x90, [0x46] = 0x91,
+    [0x47] = 0x24, [0x48] = 0x26, [0x49] = 0x21, [0x4a] = 0x6d, [0x4b] = 0x25, [0x4c] = 0x0c, [0x4d] = 0x27,
+    [0x4e] = 0x6b, [0x4f] = 0x23, [0x50] = 0x28, [0x51] = 0x22, [0x52] = 0x2d, [0x53] = 0x2e, [0x56] = 0xe2,
+    [0x57] = 0x7a, [0x58] = 0x7b,
+};
+
+static uint8_t vk_extended(uint8_t key) {
+    switch (key) {
+    case 0x1c: return 0x0d;  /* Intro del teclado numérico. */
+    case 0x1d: return 0x11;  /* Ctrl derecha. */
+    case 0x35: return 0x6f;  /* / del teclado numérico. */
+    case 0x38: return 0x12;  /* AltGr. */
+    case 0x47: return 0x24;  /* Inicio. */
+    case 0x48: return 0x26;  /* Flechas. */
+    case 0x4b: return 0x25;
+    case 0x4d: return 0x27;
+    case 0x50: return 0x28;
+    case 0x49: return 0x21;  /* Re Pág. */
+    case 0x51: return 0x22;  /* Av Pág. */
+    case 0x4f: return 0x23;  /* Fin. */
+    case 0x52: return 0x2d;  /* Insertar. */
+    case 0x53: return 0x2e;  /* Suprimir. */
+    case 0x5b: return 0x5b;  /* Tecla MONE (la de Windows). */
+    case 0x5c: return 0x5c;
+    case 0x5d: return 0x5d;  /* Menú. */
+    default: return 0;
+    }
+}
 static char dead; /* 0, o el primer byte de DEAD_ACUTE / DEAD_DIAERESIS. */
 
 static void push_text(const char *s) {
+    for (const char *t = s; *t != '\0'; t++) push_event((uint8_t)*t);
     for (; *s != '\0'; s++) {
         uint32_t next = (head + 1) % BUFFER_SIZE;
         if (next == tail) {
@@ -168,6 +226,18 @@ static void on_key(struct interrupt_frame *frame) {
     bool released = (code & 0x80) != 0;
     uint8_t key = code & 0x7f;
 
+    /* Primero el estado de Ctrl, Alt y la tecla MONE, y la tecla para las
+     * ventanas de programas (los 0x2a/0x36 extendidos son falsos). */
+    if (key == 0x1d) ctrl = !released;
+    if (key == 0x38 && !ext) alt = !released;
+    if (ext && (key == 0x5b || key == 0x5c)) mone_key = !released;
+    uint8_t vk = ext ? vk_extended(key) : key < sizeof(vk_normal) ? vk_normal[key] : 0;
+    if (vk != 0 && !(ext && (key == 0x2a || key == 0x36))) {
+        if (key == 0x2a || key == 0x36) shift = !released;
+        if (ext && key == 0x38) altgr = !released;
+        push_event(KEY_EVENT_KEY | (released ? 0 : KEY_EVENT_DOWN) | (mods() << 8) | vk);
+    }
+
     if (ext) {
         if (key == 0x38) {
             altgr = !released; /* Alt derecha = AltGr. */
@@ -195,6 +265,9 @@ static void on_key(struct interrupt_frame *frame) {
         return;
     }
 
+    if (ctrl && !altgr) {
+        return; /* Ctrl + tecla es un atajo, no texto. */
+    }
     const char *text;
     if (altgr) {
         text = current->altgr[key];
@@ -270,6 +343,15 @@ char keyboard_read_char(void) {
     char c = buffer[tail];
     tail = (tail + 1) % BUFFER_SIZE;
     return c;
+}
+
+uint32_t keyboard_read_event(void) {
+    if (ev_head == ev_tail) {
+        return 0;
+    }
+    uint32_t e = events[ev_tail];
+    ev_tail = (ev_tail + 1) % BUFFER_SIZE;
+    return e;
 }
 
 char keyboard_read_raw(void) {

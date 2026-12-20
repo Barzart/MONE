@@ -13,7 +13,7 @@ jobs:
       - name: Instalar herramientas
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang lld make xorriso qemu-system-x86 ovmf python3 python3-pil python3-fonttools mtools dosfstools ntfs-3g gcc-mingw-w64-x86-64 gcc flex bison git p7zip-full
+          sudo apt-get install -y clang lld make xorriso qemu-system-x86 ovmf python3 python3-pil python3-fonttools gettext mtools dosfstools ntfs-3g gcc-mingw-w64-x86-64 gcc flex bison git p7zip-full
 
       - name: Descargar dependencias
         run: make deps
@@ -26,7 +26,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/wine
-          key: wine-11.0-${{ hashFiles('scripts/build-wine.sh') }}
+          key: wine-11.0-${{ hashFiles('scripts/build-wine.sh', 'scripts/wine-parches/*.patch') }}
 
       - name: Compilar las DLL de Wine (solo si no estaban guardadas)
         run: |

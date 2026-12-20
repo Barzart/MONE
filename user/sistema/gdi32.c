@@ -449,6 +449,11 @@ int WINAPI MoneTextWidth(HFONT f, LPCWSTR s, int n) {
     return text_width(g->letra, s, (UINT)n);
 }
 
+int WINAPI MoneFontHeight(HFONT f) {
+    struct gdiobj *g = f != NULL ? obj(f, T_FONT) : &stock[DEFAULT_GUI_FONT];
+    return line_height(g != NULL ? g->letra : NULL);
+}
+
 BOOL WINAPI ExtTextOutW(HDC h, int x, int y, UINT options, const RECT *rect, LPCWSTR s, UINT n, const INT *dx) {
     struct dc *d = getdc(h);
     if (d == NULL) return FALSE;
@@ -1091,3 +1096,16 @@ void *memset(void *d, int c, size_t n) {
     while (n--) *a++ = (unsigned char)c;
     return d;
 }
+
+/* ---- Imprimir: todavía no hay impresoras ---- */
+
+int WINAPI StartDocW(HDC h, const DOCINFOW *di) { (void)h; (void)di; SetLastError(ERROR_NOT_SUPPORTED); return SP_ERROR; }
+int WINAPI StartDocA(HDC h, const DOCINFOA *di) { (void)h; (void)di; SetLastError(ERROR_NOT_SUPPORTED); return SP_ERROR; }
+int WINAPI EndDoc(HDC h) { (void)h; return SP_ERROR; }
+int WINAPI StartPage(HDC h) { (void)h; return SP_ERROR; }
+int WINAPI EndPage(HDC h) { (void)h; return SP_ERROR; }
+int WINAPI AbortDoc(HDC h) { (void)h; return SP_ERROR; }
+
+/* Solo hay puntos de pantalla (MM_TEXT). */
+int WINAPI SetMapMode(HDC h, int mode) { (void)mode; return getdc(h) != NULL ? MM_TEXT : 0; }
+int WINAPI GetMapMode(HDC h) { return getdc(h) != NULL ? MM_TEXT : 0; }

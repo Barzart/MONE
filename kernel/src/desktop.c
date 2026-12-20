@@ -784,19 +784,24 @@ static void handle_mouse(void) {
     apply_mouse(&m);
 }
 
-/* El teclado, para la ventana de programa que está al frente: letras
- * (UTF-8 a Unicode) y algunas teclas especiales con su código VK_. */
+/* El teclado, para la ventana de programa que está al frente: las teclas
+ * (apretar y soltar, con su código VK_) y el texto (UTF-8 a Unicode). */
 static void handle_keys(void) {
     static uint32_t cp, need;
     int top = top_window();
-    if (top < 0 || windows[top].kind != WIN_APP) {
-        need = 0;
-        return;
+    bool app = top >= 0 && windows[top].kind == WIN_APP;
+    uint32_t e;
+    if (app) {
+        while (keyboard_read_raw() != 0) {} /* El texto de la consola no es para el programa. */
     }
-    struct window *w = &windows[top];
-    char ch;
-    while ((ch = keyboard_read_raw()) != 0) {
-        uint8_t b = (uint8_t)ch;
+    while ((e = keyboard_read_event()) != 0) {
+        if (!app) continue;
+        struct window *w = &windows[top];
+        if (e & KEY_EVENT_KEY) {
+            push_event(w, (e & KEY_EVENT_DOWN) ? MUI_EV_KEY : MUI_EV_KEYUP, 0, 0, (e >> 8) & 0xff, e & 0xff);
+            continue;
+        }
+        uint8_t b = (uint8_t)e;
         if (need > 0 && (b & 0xc0) == 0x80) {
             cp = (cp << 6) | (b & 0x3f);
             if (--need == 0) push_event(w, MUI_EV_CHAR, 0, 0, 0, cp);
@@ -807,14 +812,11 @@ static void handle_keys(void) {
         if (b >= 0xe0) { cp = b & 0x0f; need = 2; continue; }
         if (b >= 0xc0) { cp = b & 0x1f; need = 1; continue; }
         if (b >= 0x80) continue;
-        uint32_t vk = 0;
-        if (b == '\n' || b == '\r') { vk = 0x0d; b = '\r'; }
-        else if (b == '\b' || b == 0x7f) { vk = 0x08; b = '\b'; }
-        else if (b == '\t') vk = 0x09;
-        else if (b == 0x1b) vk = 0x1b;
-        if (vk != 0) push_event(w, MUI_EV_KEY, 0, 0, 0, vk);
-        if (b >= 0x20 || vk != 0) push_event(w, MUI_EV_CHAR, 0, 0, 0, b);
+        if (b == '\n') b = '\r';
+        if (b == 0x7f) b = '\b';
+        push_event(w, MUI_EV_CHAR, 0, 0, 0, b);
     }
+    if (!app) need = 0;
 }
 
 static void desktop_thread(void *arg) {
@@ -1003,9 +1005,54 @@ static bool pop_event(struct process *p, struct mui_event *out) {
     return false;
 }
 
+/* Portapapeles: texto de cualquier programa, para cualquier programa (como
+ * en Windows). Lo protege ui_lock; la copia desde el programa se hace antes. */
+static uint16_t *clip_text;
+static uint32_t clip_bytes, clip_seq;
+
+static int64_t clip_call(uint32_t code, uint64_t args) {
+    struct mui_clip req;
+    if (!copy_from_user(&req, args, sizeof(req))) return STATUS_ACCESS_VIOLATION;
+    if (code == MUI_CLIP_SET) {
+        uint16_t *copy = NULL;
+        uint32_t bytes = req.data != 0 ? req.bytes & ~1u : 0;
+        if (bytes > MUI_CLIP_MAX) return STATUS_INVALID_PARAMETER;
+        if (bytes > 0) {
+            copy = kmalloc(bytes);
+            if (copy == NULL) return STATUS_NO_MEMORY;
+            if (!copy_from_user(copy, req.data, bytes)) {
+                kfree(copy);
+                return STATUS_ACCESS_VIOLATION;
+            }
+        }
+        ui_lock();
+        uint16_t *old = clip_text;
+        clip_text = copy;
+        clip_bytes = bytes;
+        clip_seq++;
+        ui_unlock();
+        kfree(old);
+        return STATUS_SUCCESS;
+    }
+    /* MUI_CLIP_GET: se copia bajo el candado para no leer un texto ya borrado. */
+    int64_t st = STATUS_SUCCESS;
+    ui_lock();
+    uint32_t cap = req.bytes;
+    req.bytes = clip_bytes;
+    req.seq = clip_seq;
+    if (req.data != 0 && clip_bytes > 0) {
+        if (cap < clip_bytes) st = STATUS_BUFFER_TOO_SMALL;
+        else if (!copy_to_user(req.data, clip_text, clip_bytes)) st = STATUS_ACCESS_VIOLATION;
+    }
+    ui_unlock();
+    if (st != STATUS_ACCESS_VIOLATION && !copy_to_user(args, &req, sizeof(req))) st = STATUS_ACCESS_VIOLATION;
+    return st;
+}
+
 int64_t desktop_ui_call(uint32_t code, uint64_t args) {
     struct process *p = process_current();
     if (p == NULL) return STATUS_INVALID_PARAMETER;
+    if (code == MUI_CLIP_SET || code == MUI_CLIP_GET) return clip_call(code, args);
     if (code == MUI_CREATE && !active) {
         /* El primer programa con ventana abre el escritorio. */
         if (!desktop_start()) return STATUS_NOT_SUPPORTED;

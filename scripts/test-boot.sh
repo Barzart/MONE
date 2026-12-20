@@ -21,7 +21,8 @@
 #      trae la consola al frente, un programa de Windows abre su ventana
 #      (se escribe en ella y se aprietan sus botones), otro con menú,
 #      cuadro de diálogo e imágenes cambia de tamaño, se agranda y se
-#      cierra, y se vuelve a la pantalla de texto.
+#      cierra, el Bloc de notas de Wine escribe, copia, pega y guarda un
+#      archivo, y se vuelve a la pantalla de texto.
 # Uso: scripts/test-boot.sh <ruta-iso> <ruta-ovmf>
 set -u
 
@@ -342,11 +343,41 @@ probar() {
                     resultado="FALLO (dibujos.exe no abrio su ventana)"
                 fi
             fi
+            if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
+                # El Bloc de notas de Wine, en español: escribir, copiar y
+                # pegar con Ctrl+A/C/Fin/V, guardar con Ctrl+S en el cuadro
+                # "Guardar como" y cerrar con el botón rojo. El archivo se
+                # revisa después con su CRC32.
+                teclear "$sock" "esperar notepad.exe"
+                if esperar "$log" "\[escritorio\] titulo: .* - Bloc de notas"; then
+                    cli=$(grep -a -o "ventana nueva: Notepad | cliente [0-9]*,[0-9]*" "$log" | head -1 | sed 's/.*cliente //')
+                    cx=${cli%,*}; cy=${cli#*,}
+                    sleep 1
+                    teclear "$sock" "Hola desde el Bloc de notas."
+                    monitor "$sock" "sendkey ctrl-a" "sendkey ctrl-c" "sendkey ctrl-end" "sendkey ctrl-v" "sendkey ctrl-s"
+                    if esperar "$log" "\[escritorio\] ventana nueva: Guardar como"; then
+                        sleep 1
+                        teclear "$sock" 'C:\documentos\nota'
+                        esperar "$log" "\[escritorio\] titulo: nota.txt - Bloc de notas" || resultado="FALLO (el Bloc de notas no guardo el archivo)"
+                    else
+                        resultado="FALLO (Ctrl+S no abrio Guardar como)"
+                    fi
+                    monitor "$sock" "mouse_move -2000 -2000" "mouse_move -2000 -2000" "mouse_move $((cx + 17)) $((cy - 14))" "mouse_button 1" "mouse_button 0"
+                    esperar "$log" "(notepad) termino con codigo 0" || resultado="FALLO (el Bloc de notas no se cerro bien)"
+                else
+                    resultado="FALLO (el Bloc de notas no abrio su ventana en español)"
+                fi
+            fi
             teclear "$sock" "texto"
             esperar "$log" "De vuelta en la pantalla de texto" || resultado="FALLO (no volvio a la pantalla de texto)"
         else
             resultado="FALLO (no abrio el escritorio)"
         fi
+    fi
+
+    if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
+        teclear "$sock" "suma /documentos/nota.txt"
+        esperar "$log" "CRC32 $SUMA_NOTA" || resultado="FALLO (lo que guardo el Bloc de notas no es lo esperado)"
     fi
 
     kill "$pid" 2>/dev/null
@@ -367,6 +398,8 @@ probar() {
     fi
 }
 
+# Lo que guarda el Bloc de notas: la línea escrita, copiada y pegada.
+SUMA_NOTA=$(python3 -c "import zlib;print('%08x' % zlib.crc32(b'Hola desde el Bloc de notas.\\r\\n' * 2))")
 SUMA_PLAN=$(python3 -c "import zlib;print('%08x' % zlib.crc32(open('docs/plan.md','rb').read()))")
 SUMA_FRAGMENTADO=$(python3 scripts/make-ntfs-disk.py --sumas | cut -d" " -f1)
 

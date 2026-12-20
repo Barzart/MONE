@@ -16,5 +16,7 @@ HBITMAP WINAPI MoneBitmapFromDIB(const BITMAPINFO *info, SIZE_T size);
 /* Ancho en puntos de n letras (n < 0: hasta el 0) con la letra f (NULL:
  * la del sistema, MONE Letra de 14). */
 int WINAPI MoneTextWidth(HFONT f, LPCWSTR s, int n);
+/* Alto de una línea de texto con la letra f (NULL: la del sistema). */
+int WINAPI MoneFontHeight(HFONT f);
 
 #endif
