@@ -7,6 +7,7 @@
 #include <windows.h>
 #include "cp437.h"
 #include "gdi_mone.h"
+#include "letra.h"
 
 extern const uint8_t gfx_font8x16[256 * 16];
 
@@ -27,6 +28,7 @@ struct gdiobj {
     COLORREF color;
     BOOL null;   /* Pincel o pluma que no dibuja. */
     int width;   /* Plumas. */
+    const struct letra *letra; /* Letras: MONE Letra, o NULL para la de 8x16 (ancho fijo). */
 };
 
 /* Imagen en memoria: puntos de 32 bits; stride en bytes (negativo si las
@@ -51,6 +53,7 @@ struct dc {
     RECT clip;   /* En puntos de la imagen. */
     COLORREF text, bk;
     int bkmode;
+    UINT align;  /* SetTextAlign. */
     struct gdiobj *brush, *pen, *font;
     POINT pos;
 };
@@ -83,6 +86,11 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved) {
             o->null = init[k].null;
             o->width = 1;
         }
+        /* Las letras del sistema son MONE Letra; las de ancho fijo, la de 8x16. */
+        stock[SYSTEM_FONT].letra = &letra_r14;
+        stock[DEFAULT_GUI_FONT].letra = &letra_r14;
+        stock[ANSI_VAR_FONT].letra = &letra_r14;
+        stock[DEVICE_DEFAULT_FONT].letra = &letra_r14;
     }
     return TRUE;
 }
@@ -164,6 +172,20 @@ static void fill(struct dc *d, int l, int t, int r, int b, DWORD color) {
     }
 }
 
+/* Mezcla color sobre el punto con alpha de 0 a 255 (bordes suaves de la letra). */
+static void blend_dot(struct dc *d, int x, int y, DWORD color, unsigned a) {
+    x += d->ox;
+    y += d->oy;
+    if (x < d->clip.left || x >= d->clip.right || y < d->clip.top || y >= d->clip.bottom) return;
+    DWORD *p = &row(d, y)[x];
+    if (a >= 255) { *p = color; return; }
+    DWORD u = *p;
+    DWORD r = (((color >> 16) & 0xff) * a + ((u >> 16) & 0xff) * (255 - a)) / 255;
+    DWORD g = (((color >> 8) & 0xff) * a + ((u >> 8) & 0xff) * (255 - a)) / 255;
+    DWORD b = ((color & 0xff) * a + (u & 0xff) * (255 - a)) / 255;
+    *p = (r << 16) | (g << 8) | b;
+}
+
 static void dot(struct dc *d, int x, int y, DWORD color) {
     x += d->ox;
     y += d->oy;
@@ -209,16 +231,71 @@ HPEN WINAPI CreatePen(int style, int width, COLORREF c) {
     return (HPEN)make(T_PEN, c & 0xffffff, style == PS_NULL, width);
 }
 
+static BOOL same_name(LPCWSTR a, const char *b) {
+    for (; *a && *b; a++, b++) {
+        WCHAR x = *a >= 'A' && *a <= 'Z' ? *a + 32 : *a;
+        char y = *b >= 'A' && *b <= 'Z' ? (char)(*b + 32) : *b;
+        if (x != (WCHAR)y) return FALSE;
+    }
+    return *a == 0 && *b == 0;
+}
+
+/* Qué letra de MONE usar para lo que pide el programa: las de ancho fijo
+ * conocidas usan la de 8x16; las demás, MONE Letra del tamaño más
+ * cercano (12, 14, 18 o 24) en normal o negrita. */
+static const struct letra *pick_letra(int height, int weight, DWORD pitch, LPCWSTR face) {
+    static const char *const fixed[] = { "Courier", "Courier New", "Consolas", "Terminal", "Lucida Console",
+                                         "Fixedsys", "Cascadia Mono", "System Fixed" };
+    if ((pitch & 3) == FIXED_PITCH) return NULL;
+    for (size_t i = 0; face != NULL && i < sizeof(fixed) / sizeof(fixed[0]); i++) {
+        if (same_name(face, fixed[i])) return NULL;
+    }
+    /* Alto negativo: tamaño de la letra; positivo: alto de la línea (~1.12 veces). */
+    int em = height < 0 ? -height : height > 0 ? height * 9 / 10 : 14;
+    BOOL bold = weight >= FW_SEMIBOLD;
+    if (em <= 12) return bold ? &letra_b12 : &letra_r12;
+    if (em <= 15) return bold ? &letra_b14 : &letra_r14;
+    if (em <= 20) return bold ? &letra_b18 : &letra_r18;
+    return bold ? &letra_b24 : &letra_r24;
+}
+
+static HFONT make_font(const struct letra *l) {
+    struct gdiobj *g = (struct gdiobj *)make(T_FONT, 0, FALSE, 1);
+    if (g != NULL) g->letra = l;
+    return (HFONT)g;
+}
+
 HFONT WINAPI CreateFontIndirectW(const LOGFONTW *lf) {
-    (void)lf; /* Por ahora hay una sola letra. */
-    return (HFONT)make(T_FONT, 0, FALSE, 1);
+    if (lf == NULL) return NULL;
+    WCHAR face[LF_FACESIZE + 1];
+    CopyMemory(face, lf->lfFaceName, sizeof(lf->lfFaceName));
+    face[LF_FACESIZE] = 0;
+    return make_font(pick_letra(lf->lfHeight, lf->lfWeight, lf->lfPitchAndFamily, face));
 }
 
 HFONT WINAPI CreateFontW(int h, int w, int esc, int ori, int weight, DWORD it, DWORD ul, DWORD so, DWORD cs,
                          DWORD op, DWORD cp, DWORD q, DWORD pf, LPCWSTR face) {
-    (void)h; (void)w; (void)esc; (void)ori; (void)weight; (void)it; (void)ul; (void)so;
-    (void)cs; (void)op; (void)cp; (void)q; (void)pf; (void)face;
-    return (HFONT)make(T_FONT, 0, FALSE, 1);
+    (void)w; (void)esc; (void)ori; (void)it; (void)ul; (void)so; (void)cs; (void)op; (void)cp; (void)q;
+    return make_font(pick_letra(h, weight, pf, face));
+}
+
+HFONT WINAPI CreateFontIndirectA(const LOGFONTA *lf) {
+    if (lf == NULL) return NULL;
+    WCHAR face[LF_FACESIZE + 1];
+    int n = MultiByteToWideChar(CP_ACP, 0, lf->lfFaceName, -1, face, LF_FACESIZE);
+    face[n > 0 ? n - 1 : 0] = 0;
+    return make_font(pick_letra(lf->lfHeight, lf->lfWeight, lf->lfPitchAndFamily, face));
+}
+
+HFONT WINAPI CreateFontA(int h, int w, int esc, int ori, int weight, DWORD it, DWORD ul, DWORD so, DWORD cs,
+                         DWORD op, DWORD cp, DWORD q, DWORD pf, LPCSTR face) {
+    LOGFONTA lf;
+    ZeroMemory(&lf, sizeof(lf));
+    lf.lfHeight = h; lf.lfWidth = w; lf.lfEscapement = esc; lf.lfOrientation = ori; lf.lfWeight = weight;
+    lf.lfItalic = (BYTE)it; lf.lfUnderline = (BYTE)ul; lf.lfStrikeOut = (BYTE)so; lf.lfCharSet = (BYTE)cs;
+    lf.lfOutPrecision = (BYTE)op; lf.lfClipPrecision = (BYTE)cp; lf.lfQuality = (BYTE)q; lf.lfPitchAndFamily = (BYTE)pf;
+    for (int i = 0; face != NULL && face[i] && i < LF_FACESIZE - 1; i++) lf.lfFaceName[i] = face[i];
+    return CreateFontIndirectA(&lf);
 }
 
 HGDIOBJ WINAPI SelectObject(HDC h, HGDIOBJ o) {
@@ -327,33 +404,102 @@ int WINAPI GetDeviceCaps(HDC h, int index) {
 
 /* ---- Texto ---- */
 
-static void glyph(struct dc *d, int x, int y, uint8_t ch) {
+static const struct letra *dc_letra(struct dc *d) { return d->font != NULL ? d->font->letra : NULL; }
+
+/* Glifo de 8x16 (ancho fijo, o letra que MONE Letra no tiene): top es la
+ * parte de arriba; con escala 2 en los tamaños grandes. */
+static void glyph(struct dc *d, int x, int top, uint8_t ch, int scale) {
     const uint8_t *g = gfx_font8x16 + ch * 16;
-    DWORD fg = px(d->text), bg = px(d->bk);
-    for (int gy = 0; gy < FONT_H; gy++) {
-        for (int gx = 0; gx < FONT_W; gx++) {
-            if (g[gy] & (0x80 >> gx)) dot(d, x + gx, y + gy, fg);
-            else if (d->bkmode == OPAQUE) dot(d, x + gx, y + gy, bg);
+    DWORD fg = px(d->text);
+    for (int gy = 0; gy < FONT_H * scale; gy++) {
+        for (int gx = 0; gx < FONT_W * scale; gx++) {
+            if (g[gy / scale] & (0x80 >> (gx / scale))) dot(d, x + gx, top + gy, fg);
         }
     }
 }
 
+static uint32_t next_cp(LPCWSTR s, UINT n, UINT *i) {
+    uint32_t cp = s[*i];
+    if (cp >= 0xd800 && cp < 0xdc00 && *i + 1 < n && s[*i + 1] >= 0xdc00 && s[*i + 1] < 0xe000) {
+        cp = 0x10000 + ((cp - 0xd800) << 10) + (s[*i + 1] - 0xdc00);
+        (*i)++;
+    }
+    (*i)++;
+    return cp;
+}
+
+static int advance(const struct letra *l, uint32_t cp) {
+    if (l == NULL) return FONT_W;
+    const struct letra_glifo *g = letra_glifo(l, cp);
+    return g != NULL ? g->avance : l->px >= 24 ? FONT_W * 2 : FONT_W;
+}
+
+static int text_width(const struct letra *l, LPCWSTR s, UINT n) {
+    int w = 0;
+    for (UINT i = 0; i < n;) w += advance(l, next_cp(s, n, &i));
+    return w;
+}
+
+static int line_height(const struct letra *l) { return l != NULL ? l->alto : FONT_H; }
+
+int WINAPI MoneTextWidth(HFONT f, LPCWSTR s, int n) {
+    struct gdiobj *g = f != NULL ? obj(f, T_FONT) : &stock[DEFAULT_GUI_FONT];
+    if (g == NULL || s == NULL) return 0;
+    if (n < 0) { n = 0; while (s[n]) n++; }
+    return text_width(g->letra, s, (UINT)n);
+}
+
 BOOL WINAPI ExtTextOutW(HDC h, int x, int y, UINT options, const RECT *rect, LPCWSTR s, UINT n, const INT *dx) {
-    (void)dx;
     struct dc *d = getdc(h);
     if (d == NULL) return FALSE;
     if ((options & ETO_OPAQUE) && rect != NULL) fill(d, rect->left, rect->top, rect->right, rect->bottom, px(d->bk));
     if (s == NULL) return n == 0;
-    for (UINT i = 0; i < n; i++) {
-        uint32_t cp = s[i];
-        if (cp >= 0xd800 && cp < 0xdc00 && i + 1 < n) { /* Par sustituto: una letra fuera del BMP. */
-            cp = 0x10000 + ((cp - 0xd800) << 10) + (s[i + 1] - 0xdc00);
-            i++;
+    const struct letra *l = dc_letra(d);
+    int total = 0, lh = line_height(l);
+    if (dx == NULL) total = text_width(l, s, n);
+    else for (UINT i = 0; i < n; i++) total += dx[i];
+    UINT align = d->align;
+    if ((align & TA_CENTER) == TA_CENTER) x -= total / 2;
+    else if (align & TA_RIGHT) x -= total;
+    if ((align & TA_BASELINE) == TA_BASELINE) y -= l != NULL ? l->ascenso : 12;
+    else if (align & TA_BOTTOM) y -= lh;
+    if (d->bkmode == OPAQUE) fill(d, x, y, x + total, y + lh, px(d->bk));
+    DWORD fg = px(d->text);
+    int start = x;
+    for (UINT i = 0; i < n;) {
+        UINT at = i;
+        uint32_t cp = next_cp(s, n, &i);
+        const struct letra_glifo *g = l != NULL ? letra_glifo(l, cp) : NULL;
+        if (g != NULL) {
+            const uint8_t *a = l->alfa + g->datos;
+            int base = y + l->ascenso;
+            for (int gy = 0; gy < g->h; gy++) {
+                for (int gx = 0; gx < g->w; gx++) {
+                    unsigned v = a[gy * g->w + gx];
+                    if (v != 0) blend_dot(d, x + g->x + gx, base + g->y + gy, fg, v);
+                }
+            }
+        } else {
+            int scale = l != NULL && l->px >= 24 ? 2 : 1;
+            glyph(d, x, y + (lh - FONT_H * scale) / 2, to_cp437(cp), scale);
         }
-        glyph(d, x, y, to_cp437(cp));
-        x += FONT_W;
+        x += dx != NULL ? dx[at] : advance(l, cp);
     }
+    if (align & TA_UPDATECP) d->pos.x = start + total;
     return TRUE;
+}
+
+UINT WINAPI SetTextAlign(HDC h, UINT align) {
+    struct dc *d = getdc(h);
+    if (d == NULL) return GDI_ERROR;
+    UINT old = d->align;
+    d->align = align;
+    return old;
+}
+
+UINT WINAPI GetTextAlign(HDC h) {
+    struct dc *d = getdc(h);
+    return d != NULL ? d->align : GDI_ERROR;
 }
 
 BOOL WINAPI TextOutW(HDC h, int x, int y, LPCWSTR s, int n) {
@@ -390,48 +536,86 @@ BOOL WINAPI ExtTextOutA(HDC h, int x, int y, UINT options, const RECT *rect, LPC
     return ok;
 }
 
-static int letters(LPCWSTR s, int n) {
-    int count = 0;
-    for (int i = 0; i < n; i++) {
-        if (s[i] >= 0xdc00 && s[i] < 0xe000) continue; /* Segunda mitad de un par. */
-        count++;
-    }
-    return count;
+static const struct letra *letra_of(HDC h) {
+    struct dc *d = getdc(h);
+    return d != NULL ? dc_letra(d) : stock[DEFAULT_GUI_FONT].letra;
 }
 
 BOOL WINAPI GetTextExtentPoint32W(HDC h, LPCWSTR s, int n, LPSIZE size) {
     if (size == NULL || n < 0 || (s == NULL && n > 0)) return FALSE;
-    (void)h;
-    size->cx = letters(s, n) * FONT_W;
-    size->cy = FONT_H;
+    const struct letra *l = letra_of(h);
+    size->cx = text_width(l, s, (UINT)n);
+    size->cy = line_height(l);
     return TRUE;
 }
 
 BOOL WINAPI GetTextExtentPoint32A(HDC h, LPCSTR s, int n, LPSIZE size) {
     if (size == NULL || n < 0 || (s == NULL && n > 0)) return FALSE;
-    (void)h;
-    size->cx = MultiByteToWideChar(CP_ACP, 0, s, n, NULL, 0) * FONT_W;
-    size->cy = FONT_H;
-    return TRUE;
+    if (n == 0) return GetTextExtentPoint32W(h, L"", 0, size);
+    int len;
+    WCHAR *w = widen(s, n, &len);
+    if (w == NULL) return FALSE;
+    BOOL ok = GetTextExtentPoint32W(h, w, len, size);
+    HeapFree(GetProcessHeap(), 0, w);
+    return ok;
 }
 
 BOOL WINAPI GetTextExtentPointW(HDC h, LPCWSTR s, int n, LPSIZE size) { return GetTextExtentPoint32W(h, s, n, size); }
+BOOL WINAPI GetTextExtentPointA(HDC h, LPCSTR s, int n, LPSIZE size) { return GetTextExtentPoint32A(h, s, n, size); }
+
+/* Cuántas letras caben en max puntos, y dónde termina cada una. */
+BOOL WINAPI GetTextExtentExPointW(HDC h, LPCWSTR s, int n, int max, LPINT fit, LPINT dx, LPSIZE size) {
+    if (size == NULL || n < 0 || (s == NULL && n > 0)) return FALSE;
+    const struct letra *l = letra_of(h);
+    int w = 0, count = 0;
+    for (UINT i = 0; i < (UINT)n;) {
+        UINT at = i;
+        w += advance(l, next_cp(s, (UINT)n, &i));
+        if (fit != NULL && w <= max) count = (int)i;
+        if (dx != NULL) { for (UINT k = at; k < i; k++) dx[k] = w; }
+    }
+    if (fit != NULL) *fit = count;
+    size->cx = w;
+    size->cy = line_height(l);
+    return TRUE;
+}
+
+BOOL WINAPI GetCharWidth32W(HDC h, UINT first, UINT last, LPINT out) {
+    if (out == NULL || last < first || last - first > 0x10000) return FALSE;
+    const struct letra *l = letra_of(h);
+    for (UINT c = first; c <= last; c++) out[c - first] = advance(l, c);
+    return TRUE;
+}
+
+BOOL WINAPI GetCharWidthW(HDC h, UINT first, UINT last, LPINT out) { return GetCharWidth32W(h, first, last, out); }
 
 BOOL WINAPI GetTextMetricsW(HDC h, LPTEXTMETRICW tm) {
     if (tm == NULL) return FALSE;
-    (void)h;
+    const struct letra *l = letra_of(h);
     ZeroMemory(tm, sizeof(*tm));
-    tm->tmHeight = FONT_H;
-    tm->tmAscent = 12;
-    tm->tmDescent = 4;
-    tm->tmAveCharWidth = FONT_W;
-    tm->tmMaxCharWidth = FONT_W;
-    tm->tmWeight = FW_NORMAL;
+    if (l == NULL) {
+        tm->tmHeight = FONT_H;
+        tm->tmAscent = 12;
+        tm->tmDescent = 4;
+        tm->tmAveCharWidth = FONT_W;
+        tm->tmMaxCharWidth = FONT_W;
+        tm->tmWeight = FW_NORMAL;
+        tm->tmPitchAndFamily = FF_MODERN; /* Sin TMPF_FIXED_PITCH: ancho fijo (así lo marca Windows). */
+    } else {
+        int widest = 0;
+        for (int i = 0; i < l->n; i++) if (l->glifos[i].avance > widest) widest = l->glifos[i].avance;
+        tm->tmHeight = l->alto;
+        tm->tmAscent = l->ascenso;
+        tm->tmDescent = l->alto - l->ascenso;
+        tm->tmAveCharWidth = advance(l, 'x');
+        tm->tmMaxCharWidth = widest;
+        tm->tmWeight = l->negrita ? FW_BOLD : FW_NORMAL;
+        tm->tmPitchAndFamily = TMPF_FIXED_PITCH | TMPF_VECTOR | TMPF_TRUETYPE | FF_SWISS;
+    }
     tm->tmFirstChar = 0x20;
     tm->tmLastChar = 0xff;
     tm->tmDefaultChar = '?';
     tm->tmBreakChar = ' ';
-    tm->tmPitchAndFamily = FF_MODERN;
     tm->tmCharSet = ANSI_CHARSET;
     return TRUE;
 }
@@ -453,6 +637,18 @@ BOOL WINAPI GetTextMetricsA(HDC h, LPTEXTMETRICA tm) {
     tm->tmPitchAndFamily = w.tmPitchAndFamily;
     tm->tmCharSet = w.tmCharSet;
     return TRUE;
+}
+
+int WINAPI GetTextFaceW(HDC h, int n, LPWSTR out) {
+    LPCWSTR name = letra_of(h) != NULL ? L"MONE Letra" : L"Terminal";
+    int len = 0;
+    while (name[len]) len++;
+    if (out == NULL) return len + 1;
+    if (n <= 0) return 0;
+    int k = len < n - 1 ? len : n - 1;
+    for (int i = 0; i < k; i++) out[i] = name[i];
+    out[k] = 0;
+    return k;
 }
 
 /* ---- Figuras ---- */
@@ -580,7 +776,7 @@ BOOL WINAPI PatBlt(HDC h, int x, int y, int w, int hh, DWORD rop) {
 /* ---- Imágenes ---- */
 
 static DWORD default_pixel;
-static struct bitmap default_bitmap = { { MAGIC, T_BITMAP, TRUE, 0, FALSE, 1 }, 1, 1, &default_pixel, 4, NULL, FALSE, NULL };
+static struct bitmap default_bitmap = { { MAGIC, T_BITMAP, TRUE, 0, FALSE, 1, NULL }, 1, 1, &default_pixel, 4, NULL, FALSE, NULL };
 
 
 /* Una imagen nueva de w x h, en blanco y negro (negro). top_down: si no,

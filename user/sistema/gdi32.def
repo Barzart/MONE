@@ -5,6 +5,8 @@ EXPORTS
     CreateCompatibleBitmap
     CreateCompatibleDC
     CreateDIBSection
+    CreateFontA
+    CreateFontIndirectA
     CreateFontIndirectW
     CreateFontW
     CreatePen
@@ -15,6 +17,8 @@ EXPORTS
     ExtTextOutA
     ExtTextOutW
     GetBkColor
+    GetCharWidth32W
+    GetCharWidthW
     GetCurrentObject
     GetDeviceCaps
     GetObjectA
@@ -22,10 +26,14 @@ EXPORTS
     GetObjectW
     GetPixel
     GetStockObject
+    GetTextAlign
     GetTextColor
+    GetTextExtentExPointW
     GetTextExtentPoint32A
     GetTextExtentPoint32W
+    GetTextExtentPointA
     GetTextExtentPointW
+    GetTextFaceW
     GetTextMetricsA
     GetTextMetricsW
     LineTo
@@ -33,6 +41,7 @@ EXPORTS
     MoneCreateDC
     MoneDeleteDC
     MoneFillRect
+    MoneTextWidth
     MoveToEx
     PatBlt
     Rectangle
@@ -46,6 +55,7 @@ EXPORTS
     SetPixel
     SetPixelV
     SetStretchBltMode
+    SetTextAlign
     SetTextColor
     StretchBlt
     StretchDIBits

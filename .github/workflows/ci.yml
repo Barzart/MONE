@@ -13,7 +13,7 @@ jobs:
       - name: Instalar herramientas
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang lld make xorriso qemu-system-x86 ovmf python3 mtools dosfstools ntfs-3g gcc-mingw-w64-x86-64 gcc flex bison git p7zip-full
+          sudo apt-get install -y clang lld make xorriso qemu-system-x86 ovmf python3 python3-pil python3-fonttools mtools dosfstools ntfs-3g gcc-mingw-w64-x86-64 gcc flex bison git p7zip-full
 
       - name: Descargar dependencias
         run: make deps

@@ -13,5 +13,8 @@ int WINAPI MoneFillRect(HDC dc, const RECT *r, HBRUSH brush);
 /* Una imagen desde una DIB en memoria (encabezado, colores y puntos), como
  * las de los recursos RT_BITMAP. size: bytes que se pueden leer. */
 HBITMAP WINAPI MoneBitmapFromDIB(const BITMAPINFO *info, SIZE_T size);
+/* Ancho en puntos de n letras (n < 0: hasta el 0) con la letra f (NULL:
+ * la del sistema, MONE Letra de 14). */
+int WINAPI MoneTextWidth(HFONT f, LPCWSTR s, int n);
 
 #endif

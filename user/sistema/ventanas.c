@@ -1156,7 +1156,7 @@ static LRESULT CALLBACK button_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             FrameRect(dc, &f, GetSysColorBrush(COLOR_BTNSHADOW));
             int n = wlen(w->text);
             if (n > 0) {
-                RECT t = { 8, 0, 8 + n * 8 + 8, 16 };
+                RECT t = { 8, 0, 8 + MoneTextWidth(NULL, w->text, n) + 8, 16 };
                 FillRect(dc, &t, control_brush(w, dc, WM_CTLCOLORSTATIC));
                 SetBkMode(dc, TRANSPARENT);
                 SetTextColor(dc, GetSysColor(COLOR_BTNTEXT));
@@ -1298,11 +1298,17 @@ static LRESULT CALLBACK edit_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             n = k;
         }
         /* Si no cabe, se ve el final (donde se escribe). */
-        int fit = (r.right - r.left - 10) / 8, first = n > fit ? n - fit : 0;
-        int ty = (r.bottom - 16) / 2;
+        int room = r.right - r.left - 10, first = n, used = 0;
+        while (first > 0) {
+            int cw = MoneTextWidth(NULL, shown + first - 1, 1);
+            if (used + cw > room) break;
+            used += cw;
+            first--;
+        }
+        int ty = (r.bottom - 16) / 2, end = 5 + MoneTextWidth(NULL, shown + first, n - first);
         TextOutW(dc, 5, ty, shown + first, n - first);
         if (focus == w) {
-            RECT caret = { 5 + (n - first) * 8, ty, 6 + (n - first) * 8, ty + 16 };
+            RECT caret = { end, ty, end + 1, ty + 16 };
             FillRect(dc, &caret, GetSysColorBrush(COLOR_WINDOWTEXT));
         }
         EndPaint(h, &ps);
@@ -1343,45 +1349,52 @@ static LRESULT CALLBACK edit_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 
 /* ---- Texto con formato ---- */
 
+static int text_w(HDC dc, LPCWSTR s, int n) {
+    SIZE sz;
+    return GetTextExtentPoint32W(dc, s, n, &sz) ? sz.cx : 0;
+}
+
 int WINAPI DrawTextW(HDC dc, LPCWSTR text, int n, LPRECT r, UINT fmt) {
     if (text == NULL || r == NULL) return 0;
     if (n < 0) n = wlen(text);
-    int width = max((r->right - r->left) / 8, 1);
-    int y = r->top, lines = 0;
-    /* Partir en líneas (por \n y, con DT_WORDBREAK, por ancho). */
+    TEXTMETRICW tm;
+    int lh = GetTextMetricsW(dc, &tm) ? tm.tmHeight : 16;
+    int width = max(r->right - r->left, 1);
+    int y = r->top, lines = 0, heights = 0, longest = 0;
+    BOOL single = (fmt & DT_SINGLELINE) != 0, wrap = !single && (fmt & DT_WORDBREAK);
+    /* Partir en líneas: por \n y, con DT_WORDBREAK, por ancho (en un espacio si hay). */
     WCHAR line[512];
     int i = 0;
-    int heights = 0;
-    BOOL single = (fmt & DT_SINGLELINE) != 0;
     while (i <= n && lines < 200) {
-        int len = 0, last_space = -1, start = i;
-        while (i < n && text[i] != '\n' && len < 511) {
-            if (text[i] == '\r') { i++; continue; }
-            if (!single && (fmt & DT_WORDBREAK) && len >= width) break;
-            if (text[i] == ' ') last_space = len;
-            line[len++] = text[i++];
+        int len = 0, last_space = -1, space_at = -1;
+        while (i < n && len < 511) {
+            WCHAR c = text[i];
+            if (c == '\n' && !single) break;
+            if (c == '\r' || (c == '\n' && single)) { i++; continue; }
+            line[len] = c;
+            if (wrap && len > 0 && text_w(dc, line, len + 1) > width) break;
+            if (c == ' ') { last_space = len; space_at = i; }
+            len++;
+            i++;
         }
-        if (!single && (fmt & DT_WORDBREAK) && i < n && text[i] != '\n' && len >= width && last_space > 0) {
-            i = start;
-            int k = 0;
-            for (int taken = 0; taken <= last_space; i++) { if (text[i] == '\r') continue; taken++; k++; }
+        if (wrap && i < n && text[i] != '\n' && last_space > 0) {
             len = last_space;
-            (void)k;
+            i = space_at + 1;
         }
         line[len] = 0;
         if (i < n && text[i] == '\n') i++;
-        RECT lr = { r->left, y, r->right, y + 16 };
-        if (single && (fmt & DT_VCENTER)) { lr.top = r->top + (r->bottom - r->top - 16) / 2; lr.bottom = lr.top + 16; }
+        int lw = text_w(dc, line, len);
+        if (lw > longest) longest = lw;
+        RECT lr = { r->left, y, r->right, y + lh };
+        if (single && (fmt & DT_VCENTER)) { lr.top = r->top + (r->bottom - r->top - lh) / 2; lr.bottom = lr.top + lh; }
+        if (single && (fmt & DT_BOTTOM)) { lr.top = r->bottom - lh; lr.bottom = r->bottom; }
         if (!(fmt & DT_CALCRECT)) draw_text_line(dc, line, &lr, (fmt & DT_CENTER) ? DT_CENTER : (fmt & DT_RIGHT) ? DT_RIGHT : DT_LEFT);
-        y += 16;
-        heights += 16;
+        y += lh;
+        heights += lh;
         lines++;
         if (single || i >= n) break;
     }
     if (fmt & DT_CALCRECT) {
-        int longest = 0;
-        if (single) longest = n * 8;
-        else longest = min(n, width) * 8;
         r->right = r->left + longest;
         r->bottom = r->top + heights;
     }
@@ -1757,11 +1770,11 @@ int WINAPI MessageBoxW(HWND owner, LPCWSTR text, LPCWSTR caption, UINT type) {
     if (text == NULL) text = L"";
     if (caption == NULL) caption = L"Error";
     struct msgbox mb = { 0, type };
-    /* Tamaño según el texto: hasta 60 letras por línea. */
-    int n = wlen(text), cols = min(max(n, 24), 60), rows = 1, col = 0;
-    for (int i = 0; i < n; i++) { if (text[i] == '\n' || ++col > cols) { rows++; col = 0; } }
-    rows = min(rows, 20);
-    int cw = cols * 8 + 40, ch = rows * 16 + 100;
+    /* Tamaño según el texto: entre 200 y 480 puntos de ancho, partiendo las líneas largas. */
+    int tw = max(MoneTextWidth(NULL, text, -1), 200);
+    RECT calc = { 0, 0, min(tw, 480), 0 };
+    DrawTextW(NULL, text, -1, &calc, DT_CALCRECT | DT_WORDBREAK | DT_LEFT);
+    int cw = max(calc.right, 200) + 40, ch = min(calc.bottom, 20 * 16) + 100;
     HWND h = registered ? CreateWindowExW(0, L"MONE.CuadroDeMensaje", caption, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
                                           CW_USEDEFAULT, 0, cw + 2 * FRAME_X, ch + FRAME_TOP + FRAME_BOTTOM,
                                           owner, NULL, NULL, &mb) : NULL;

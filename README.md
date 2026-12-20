@@ -109,6 +109,12 @@ El plan completo (arquitectura, etapas, herramientas, licencia y comparación co
   - Seguridad: el kernel limita el tamaño y la posición que pide un programa, las ventanas sin marco (menús, listas) no pueden tapar la barra de arriba, y las imágenes y plantillas de diálogo se leen revisando cada tamaño.
   - La prueba automática cambia el tamaño de `dibujos.exe`, abre su menú, abre el cuadro de diálogo y aprieta OK, la agranda con el botón verde y la cierra con el rojo. El programa también revisa los colores de sus imágenes.
 
+- **MONE Letra, la letra del sistema.**
+  - MONE tiene su propia letra, "MONE Letra": una mezcla de Liberation Sans (parecida a Arial) y Liberation Serif (parecida a Times New Roman), en normal y negrita. Está en `fonts/`, con licencia SIL Open Font License 1.1.
+  - Al compilar, `scripts/hacer-letra.py` la convierte en letras ya dibujadas con bordes suaves, en varios tamaños.
+  - El escritorio la usa en la barra de arriba, los títulos de las ventanas, el reloj, el muelle y "Acerca de".
+  - Los programas de Windows también la usan: `gdi32.dll` dibuja con ella y mide el texto (`GetTextExtentPoint32`, `GetTextMetrics`, `DrawText`), y `CreateFont` elige el tamaño y la negrita. Las letras de ancho fijo (Courier, Consolas) y la consola siguen con la letra de 8x16.
+
 Siguiente según el plan: programas de Windows más grandes (por ejemplo, el Bloc de notas de Wine) y, al final, MONE 0.1 en USB.
 
 ## Compilar y probar
@@ -116,7 +122,7 @@ Siguiente según el plan: programas de Windows más grandes (por ejemplo, el Blo
 Hace falta Linux (o WSL2 en Windows) con estas herramientas:
 
 ```sh
-sudo apt install clang lld make git xorriso qemu-system-x86 ovmf python3 mtools dosfstools ntfs-3g gcc-mingw-w64-x86-64 gcc flex bison p7zip-full
+sudo apt install clang lld make git xorriso qemu-system-x86 ovmf python3 python3-pil python3-fonttools mtools dosfstools ntfs-3g gcc-mingw-w64-x86-64 gcc flex bison p7zip-full
 ```
 
 Luego:
@@ -144,6 +150,7 @@ La ISO `build/mone.iso` también se puede grabar en un USB para probar en una PC
 | `limine.conf` | Configuración del cargador de arranque |
 | `user/win/` | Programas de Windows de prueba (`.exe`), compilados con MinGW |
 | `user/sistema/` | DLL mínimas propias de MONE (`user32`, `shell32`, `oleaut32`) |
+| `fonts/` | MONE Letra, la letra del sistema (SIL OFL 1.1) |
 | `scripts/` | Descarga de dependencias, compilación de Wine y prueba de arranque |
 | `docs/` | Plan y documentación |
 
@@ -155,4 +162,4 @@ La ISO `build/mone.iso` también se puede grabar en un USB para probar en una PC
 
 ## Licencia
 
-MONE es software libre bajo la licencia **GPL-2.0-or-later** (ver [LICENSE](LICENSE)). Las bibliotecas de usuario que se añadan más adelante usarán **LGPL-2.1-or-later**, para que cualquier programa pueda ejecutarse sobre ellas. Las dependencias externas tienen sus propias licencias libres: Limine y limine-protocol (BSD-2-Clause y 0BSD), flanterm (BSD-2-Clause), Wine (**LGPL-2.1-or-later**) y 7-Zip (**LGPL-2.1-or-later**, con partes BSD-3-Clause y BSD-2-Clause; su licencia se copia al disco como `/programas/7za-licencia.txt`). Las DLL propias de `user/sistema/` usan **LGPL-2.1-or-later**; el escritorio y `gdi32.dll` usan la letra de 8x16 puntos de flanterm (BSD-2-Clause, Copyright (C) 2022-2026 Mintsuki and contributors). Las DLL de Wine se compilan desde su código fuente público (`scripts/build-wine.sh`) y se copian al disco sin cambios; quien distribuya un disco de MONE con ellas debe ofrecer también ese código fuente, como pide la LGPL.
+MONE es software libre bajo la licencia **GPL-2.0-or-later** (ver [LICENSE](LICENSE)). Las bibliotecas de usuario que se añadan más adelante usarán **LGPL-2.1-or-later**, para que cualquier programa pueda ejecutarse sobre ellas. Las dependencias externas tienen sus propias licencias libres: Limine y limine-protocol (BSD-2-Clause y 0BSD), flanterm (BSD-2-Clause), Wine (**LGPL-2.1-or-later**) y 7-Zip (**LGPL-2.1-or-later**, con partes BSD-3-Clause y BSD-2-Clause; su licencia se copia al disco como `/programas/7za-licencia.txt`). Las DLL propias de `user/sistema/` usan **LGPL-2.1-or-later**. MONE Letra (`fonts/`, basada en Liberation Sans y Liberation Serif de Red Hat) usa la **SIL Open Font License 1.1**; su licencia se copia al disco como `/sistema/letra-licencia.txt`. Para lo que no tiene MONE Letra (la consola, las letras de ancho fijo), se usa la letra de 8x16 puntos de flanterm (BSD-2-Clause, Copyright (C) 2022-2026 Mintsuki and contributors). Las DLL de Wine se compilan desde su código fuente público (`scripts/build-wine.sh`) y se copian al disco sin cambios; quien distribuya un disco de MONE con ellas debe ofrecer también ese código fuente, como pide la LGPL.
