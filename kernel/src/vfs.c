@@ -380,10 +380,47 @@ bool vfs_space(const char *path, uint64_t *total, int64_t *free) {
     return true;
 }
 
+/* ¿Es este trozo de ruta "sistema"? Como FAT: sin distinguir mayúsculas y
+ * sin puntos ni espacios al final ("SISTEMA.", "sistema "). */
+static bool is_system_name(const char *s, size_t n) {
+    while (n > 0 && (s[n - 1] == '.' || s[n - 1] == ' ')) n--;
+    static const char want[] = "sistema";
+    if (n != sizeof(want) - 1) return false;
+    for (size_t i = 0; i < n; i++) {
+        char c = s[i];
+        if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+        if (c != want[i]) return false;
+    }
+    return true;
+}
+
+/* ¿La ruta cae en /sistema (o es /sistema)? Se recorre como lo haría el
+ * disco, con "." y "..", para que "/programas/../sistema" no la esquive. */
+bool vfs_is_system_path(const char *path) {
+    int depth = 0;
+    bool first_is_system = false;
+    const char *p = path;
+    while (*p != '\0') {
+        while (*p == '/' || *p == '\\') p++;
+        const char *start = p;
+        while (*p != '\0' && *p != '/' && *p != '\\') p++;
+        size_t n = (size_t)(p - start);
+        if (n == 0 || (n == 1 && start[0] == '.')) continue;
+        if (n == 2 && start[0] == '.' && start[1] == '.') {
+            if (depth > 0) depth--;
+            continue;
+        }
+        if (depth == 0) first_is_system = is_system_name(start, n);
+        depth++;
+    }
+    return depth > 0 && first_is_system;
+}
+
 /* Volumen FAT para una operación de escritura sobre path. */
 static int writable(const char *path, struct fat_volume **vol, const char **rest) {
     int mount;
     enum target target;
+    if (vfs_is_system_path(path)) return FAT_ERR_PROTECTED;
     int err = resolve(path, &mount, rest, &target);
     if (err != FAT_OK) return err;
     if (target != T_NODE_PATH) return FAT_ERR_READ_ONLY;
@@ -445,6 +482,9 @@ struct vfs_file *vfs_open(const char *path, int flags, int *err_out) {
     if (err == FAT_OK && target != T_NODE_PATH) err = FAT_ERR_IS_DIR;
     if (err == FAT_OK && (flags & (VFS_WRITE | VFS_CREATE | VFS_TRUNCATE)) && mounts[mount].type != FS_FAT) {
         err = FAT_ERR_READ_ONLY;
+    }
+    if (err == FAT_OK && (flags & (VFS_WRITE | VFS_CREATE | VFS_TRUNCATE | VFS_APPEND)) && vfs_is_system_path(path)) {
+        err = FAT_ERR_PROTECTED;
     }
     if (err == FAT_OK && (f = kzalloc(sizeof(*f))) == NULL) err = FAT_ERR_FULL;
     if (err == FAT_OK) {

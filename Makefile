@@ -21,10 +21,11 @@ LIMINE  := deps/limine
 CFLAGS := \
     --target=x86_64-unknown-elf \
     -std=c17 -O2 -g -Wall -Wextra \
-    -ffreestanding -fno-builtin -fno-stack-protector -fno-stack-check \
-    -fno-PIC -fno-pie -fno-lto \
+    -ffreestanding -fno-builtin -fno-stack-check \
+    -fstack-protector-strong -mstack-protector-guard=global \
+    -fPIE -fno-lto \
     -m64 -march=x86-64 -mno-80387 -mno-mmx -mno-sse -mno-sse2 \
-    -mno-red-zone -mcmodel=kernel \
+    -mno-red-zone \
     -I kernel/src \
     -I deps/limine-protocol/include \
     -I deps/flanterm/src
@@ -53,7 +54,7 @@ SEVENZIP_DIR := $(BUILD)/7zip
 SEVENZIP_STAMP := $(SEVENZIP_DIR)/VERSION
 WINE_NLS := locale l_intl sortdefault c_437 c_850 c_1252 c_20127 normnfc normnfd normnfkc normnfkd normidna
 WINE_STAMP := $(WINE_DIR)/VERSION
-WIN_EXES := hola vuelve flotante falta holamundo hilos registro hijo padre ventana dibujos
+WIN_EXES := hola vuelve flotante falta holamundo hilos registro hijo padre ventana dibujos seguro
 WIN_CC   := x86_64-w64-mingw32-gcc
 WIN_EXE_FILES := $(patsubst %,$(BUILD)/win/%.exe,$(WIN_EXES))
 
@@ -77,7 +78,9 @@ USER_CFLAGS := \
     -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -fno-pie \
     -mno-red-zone -I user
 
-LDFLAGS := -nostdlib -static -z max-page-size=0x1000 --gc-sections -T kernel/linker.ld
+# El kernel es "independiente de la posición" (PIE): Limine lo carga en una
+# dirección al azar en cada arranque (KASLR, ver limine.conf).
+LDFLAGS := -nostdlib -pie --no-dynamic-linker -z text -z max-page-size=0x1000 --gc-sections -T kernel/linker.ld
 
 SRCS := \
     $(wildcard kernel/src/*.c) \
@@ -198,9 +201,9 @@ $(BUILD)/sistema/%.dll: user/sistema/%.c user/sistema/%.def
 
 # Los .exe se enlazan con las bibliotecas de importación de MinGW: así son
 # iguales a los que se harían para Windows. hola, vuelve y flotante no usan
-# la biblioteca de C (empiezan en "inicio"); holamundo, hilos, registro, hijo y padre son programas
+# la biblioteca de C (empiezan en "inicio"); holamundo, hilos, registro, hijo, padre y seguro son programas
 # de C normales, con printf de msvcrt.dll.
-$(BUILD)/win/holamundo.exe $(BUILD)/win/hilos.exe $(BUILD)/win/registro.exe $(BUILD)/win/hijo.exe $(BUILD)/win/padre.exe: $(BUILD)/win/%.exe: user/win/%.c
+$(BUILD)/win/holamundo.exe $(BUILD)/win/hilos.exe $(BUILD)/win/registro.exe $(BUILD)/win/hijo.exe $(BUILD)/win/padre.exe $(BUILD)/win/seguro.exe: $(BUILD)/win/%.exe: user/win/%.c
 	@mkdir -p $(dir $@)
 	$(WIN_CC) -O2 -Wall $< -o $@
 

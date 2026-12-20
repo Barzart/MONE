@@ -134,7 +134,17 @@ The full plan (architecture, stages, tools, license and comparison with ReactOS 
   - The kernel reports which drives exist (`NtQueryDirectoryObject`), so `GetLogicalDrives` finds C:.
   - The automatic test opens `ejemplo.7z` in the file manager, extracts everything with F5, closes it with the red button and checks the extracted file.
 
-Next in the plan: more big Windows programs and, at the end, MONE 0.1 on USB.
+- **Stage 7b, part 1: memory protection.** So that attacking MONE is hard even when a program or the kernel has a bug.
+  - The processor watches the kernel: with **SMEP** the kernel never runs a program's code, with **SMAP** it cannot read or write a program's memory except in the checked copies, and with **UMIP** programs cannot see where the kernel's tables are. They turn on by themselves when the processor has them (almost every PC since 2014).
+  - **Random addresses (ASLR):** every `.exe` and `.dll` that allows it goes to a different address on each run, and so do programs' stacks and memory. The kernel also goes to a random address on every boot (**KASLR**). An attacker does not know where the thing they want to attack is.
+  - **Protected stack:** the kernel is built with a secret value on the stack of each function; if an overflow overwrites it, MONE stops before the attacker takes control.
+  - The kernel never uses a program's pointer directly anymore: data goes through a kernel buffer (before, a program with two threads could crash the system).
+  - **Protected `/sistema`:** no program, and not the console either, can create, change, delete or rename anything in `/sistema` (the DLLs, `cmd.exe`, the font), nor reach it with tricks such as `/programas/../sistema`. Reading is allowed.
+  - New `seguridad` command: shows which protections are active.
+  - The automatic test runs `seguro.exe` twice: it checks that it cannot touch `/sistema` and that the program and `kernel32.dll` land at different addresses each time. Two of the test configurations use a processor with SMEP, SMAP and UMIP.
+  - `SECURITY.md` explains how to report a security bug privately.
+
+Next in the plan: the rest of stage 7b (users with passwords, isolated apps) and, at the end, MONE 0.1 on USB.
 
 ## Build and test
 

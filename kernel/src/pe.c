@@ -119,6 +119,19 @@ bool pe_image_info(const uint8_t *file, size_t size, uint8_t out[0x40]) {
     return true;
 }
 
+bool pe_image_flags(const uint8_t *file, size_t size, uint16_t *characteristics, uint16_t *dll_characteristics) {
+    struct pe_headers h;
+    if (!parse(file, size, &h)) return false;
+    *characteristics = le16(h.coff + 18);
+    *dll_characteristics = le16(h.opt + 70);
+    return true;
+}
+
+bool pe_has_relocations(const uint8_t *file, size_t size) {
+    struct pe_headers h;
+    return parse(file, size, &h) && dir_rva(h.opt, DIR_RELOC) != 0 && dir_size(h.opt, DIR_RELOC) != 0;
+}
+
 uint64_t pe_preferred_base(const uint8_t *file, size_t size) {
     struct pe_headers h;
     return parse(file, size, &h) ? le64(h.opt + 24) : 0;

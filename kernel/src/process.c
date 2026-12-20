@@ -12,6 +12,7 @@
 #include "desktop.h"
 #include "process.h"
 #include "sched.h"
+#include "random.h"
 #include "vfs.h"
 #include "vmm.h"
 
@@ -63,6 +64,10 @@ struct process *process_create(const char *name) {
         return NULL;
     }
     copy_name(p->name, name);
+    uint32_t r[2];
+    random_bytes(r, sizeof(r));
+    p->aslr_stack = (uint64_t)(r[0] & 0xffff) * PAGE_SIZE;                /* hasta 256 MiB */
+    p->aslr_bottom = (uint64_t)(r[1] & 0xff) * 0x10000ULL;               /* hasta 16 MiB */
     p->space = vmm_create_space();
     if (p->space == 0) {
         kfree(p);
@@ -127,16 +132,17 @@ struct process *process_spawn(const char *name, const void *elf, size_t size) {
         process_abort(p);
         return NULL;
     }
+    uint64_t stack_top = USER_STACK_TOP - p->aslr_stack;
     for (uint64_t i = 1; i <= USER_STACK_PAGES; i++) {
         uint64_t phys = pmm_alloc_page();
         if (phys == 0) {
             process_abort(p);
             return NULL;
         }
-        vmm_map_in(p->space, USER_STACK_TOP - i * PAGE_SIZE, phys, VMM_WRITE | VMM_USER | VMM_NO_EXEC);
+        vmm_map_in(p->space, stack_top - i * PAGE_SIZE, phys, VMM_WRITE | VMM_USER | VMM_NO_EXEC);
     }
-    p->user_stack_top = USER_STACK_TOP;
-    p->user_rsp = USER_STACK_TOP - 8;
+    p->user_stack_top = stack_top;
+    p->user_rsp = stack_top - 8;
     return process_start(p) ? p : NULL;
 }
 

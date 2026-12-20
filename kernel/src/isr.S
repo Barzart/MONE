@@ -20,6 +20,12 @@ isr_stub_\n:
 
 isr_common:
     cld
+    /* Una interrupción a mitad de user_copy no hereda el acceso abierto a la
+     * memoria del programa (iretq lo devuelve al volver). */
+    testb $1, smap_active(%rip)
+    jz 1f
+    clac
+1:
     pushq %rax
     pushq %rbx
     pushq %rcx
@@ -55,7 +61,8 @@ isr_common:
     addq $16, %rsp
     iretq
 
-    .section .rodata
+    /* Tabla de direcciones: Limine las corrige al mover el kernel (KASLR). */
+    .section .data.rel.ro, "aw"
     .balign 8
     .globl isr_stub_table
 isr_stub_table:

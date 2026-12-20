@@ -16,6 +16,10 @@ bool pe_is_pe(const void *data, size_t size);
 
 /* Base preferida y tamaño en memoria (en páginas enteras); 0 si no es un PE
  * de 64 bits válido. */
+/* Characteristics y DllCharacteristics de la cabecera. */
+bool pe_image_flags(const uint8_t *file, size_t size, uint16_t *characteristics, uint16_t *dll_characteristics);
+/* ¿Tiene tabla de reubicaciones (se puede cargar en otra base)? */
+bool pe_has_relocations(const uint8_t *file, size_t size);
 uint64_t pe_preferred_base(const uint8_t *file, size_t size);
 uint32_t pe_image_size(const uint8_t *file, size_t size);
 
