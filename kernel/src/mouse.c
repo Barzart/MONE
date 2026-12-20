@@ -107,7 +107,9 @@ static void on_irq(struct interrupt_frame *frame) {
         packet[packet_pos++] = b;
         if (packet_pos == packet_len) {
             packet_pos = 0;
+            uint64_t flags = console_lock(); /* Que mouse_get no lea a medias. */
             on_packet();
+            console_unlock(flags);
         }
     }
 }

@@ -75,7 +75,17 @@ El plan completo (arquitectura, etapas, herramientas, licencia y comparación co
   - Los comandos `ejecutar` y `esperar` pasan argumentos a los programas de Windows y buscan los `.exe` también en `/sistema/`.
   - Correcciones: los largos de 32 bits de la consola llegaban con basura (salía memoria de más en pantalla), los comodines de Windows en nombres de archivo (`7za.*`), cambiar el tamaño de un archivo y lectura de líneas con autocompletado.
 
-Siguiente según el plan: MONE 0.1 en USB y luego ventanas (gráficos y ratón).
+- **Etapa 7, parte 1: escritorio, ventanas y mouse.**
+  - Controlador del mouse PS/2 con rueda (los mouse USB también funcionan cuando la PC los presenta como PS/2). Ningún clic se pierde aunque la pantalla tarde en dibujarse.
+  - Dibujo propio en memoria: colores, transparencias, degradados, esquinas redondas, sombras y letras con acentos.
+  - El comando `escritorio` abre el escritorio con el estilo del diseño aprobado: barra arriba pegada al borde (logo, escritorio actual, idioma ES/EN y reloj) y muelle abajo con el botón M y un ícono por ventana. `texto` vuelve a la pantalla de texto.
+  - Ventanas que se arrastran con el mouse, se traen al frente con un clic y se esconden con los botones rojo y amarillo. El muelle las vuelve a mostrar.
+  - La consola de MONE vive en una ventana: ahí funcionan los comandos, `cmd.exe` y 7-Zip. El teclado solo le escribe cuando está al frente.
+  - Ventanas "Acerca de MONE" (pantalla, memoria, procesadores) y "Bienvenida".
+  - La prueba automática abre el escritorio, arrastra una ventana con el mouse, trae la consola al frente con un clic y vuelve al texto.
+  - Por ahora el reloj muestra la hora de la PC (UTC) y el botón verde todavía no agranda la ventana.
+
+Siguiente según el plan: más ventanas (programas de Windows con ventanas) y, al final, MONE 0.1 en USB.
 
 ## Compilar y probar
 

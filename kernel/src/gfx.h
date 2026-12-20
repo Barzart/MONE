@@ -38,6 +38,12 @@ int32_t gfx_text(struct surface *s, int32_t x, int32_t y, const char *utf8, uint
                  struct rect clip);
 int32_t gfx_text_width(const char *utf8);
 /* Esquinas redondeadas: borra (pinta con color) los puntos de afuera. */
+/* Rectángulo de esquinas redondas, mezclado con alpha (255 = opaco). */
+void gfx_round_blend(struct surface *s, struct rect r, int32_t radius, uint32_t color, uint8_t alpha);
+void gfx_round_gradient(struct surface *s, struct rect r, int32_t radius, uint32_t top, uint32_t bottom);
+/* Texto agrandado: cada punto de la letra se dibuja como scale x scale (1 a 8). */
+int32_t gfx_text_big(struct surface *s, int32_t x, int32_t y, const char *utf8, uint32_t color,
+                     struct rect clip, int32_t scale);
 void gfx_round_corners(struct surface *s, struct rect r, int32_t radius, uint32_t color);
 
 #endif

@@ -27,7 +27,9 @@ void *memset(void *dest, int c, size_t n);
 void *memcpy(void *dest, const void *src, size_t n);
 
 #define TITLE_H    28
-#define TASKBAR_H  40
+#define TOPBAR_H   30   /* Barra de arriba, pegada al borde. */
+#define DOCK_H     80   /* Espacio del muelle de abajo (con su margen). */
+#define DOCK_ICON  48
 #define MAX_WINDOWS 4
 
 enum window_kind { WIN_CONSOLE, WIN_ABOUT, WIN_WELCOME };
@@ -174,7 +176,7 @@ static void draw_welcome(struct surface *s, struct rect c) {
         "- Arrastra una ventana por su barra de arriba.",
         "- Haz clic en una ventana para traerla al frente.",
         "- Rojo: cerrar. Amarillo: esconder.",
-        "- La barra de abajo vuelve a mostrar las ventanas.",
+        "- El muelle de abajo vuelve a mostrar las ventanas.",
         "- En la consola, 'texto' vuelve a la pantalla de texto.",
     };
     for (size_t i = 0; i < sizeof(text) / sizeof(text[0]); i++) {
@@ -185,13 +187,13 @@ static void draw_welcome(struct surface *s, struct rect c) {
 
 static void draw_window(struct window *w, bool focused) {
     struct rect r = w->r;
-    struct rect screen = { 0, 0, back.w, back.h - TASKBAR_H };
-    /* Sombra suave abajo y a la derecha. */
-    gfx_blend(&back, (struct rect){ r.x + 4, r.y + 6, r.w, r.h }, 0, 40);
-    gfx_blend(&back, (struct rect){ r.x + 2, r.y + 3, r.w, r.h }, 0, 30);
-    gfx_fill(&back, r, focused ? C_BORDER_FOCUS : C_BORDER);
-    gfx_gradient(&back, (struct rect){ r.x + 1, r.y + 1, r.w - 2, TITLE_H - 1 },
-                 focused ? C_TITLE : RGB(0xfb, 0xfb, 0xfc), focused ? C_TITLE_FOCUS : C_TITLE);
+    struct rect screen = { 0, 0, back.w, back.h };
+    /* Sombra suave abajo, más marcada en la ventana del frente. */
+    gfx_round_blend(&back, (struct rect){ r.x - 2, r.y + 2, r.w + 4, r.h + 8 }, 14, 0, focused ? 30 : 18);
+    gfx_round_blend(&back, (struct rect){ r.x, r.y + 3, r.w, r.h + 3 }, 12, 0, focused ? 45 : 25);
+    gfx_round_blend(&back, r, 10, focused ? RGB(0x9c, 0xa6, 0xb6) : C_BORDER, 255);
+    gfx_round_gradient(&back, (struct rect){ r.x + 1, r.y + 1, r.w - 2, r.h - 2 }, 9,
+                       focused ? C_TITLE : RGB(0xfb, 0xfb, 0xfc), focused ? C_TITLE_FOCUS : C_TITLE);
     static const uint32_t colors[3] = { C_CLOSE, C_HIDE, C_ZOOM };
     for (int i = 0; i < 3; i++) {
         draw_dot(&back, button_rect(w, i), focused ? colors[i] : RGB(0xcc, 0xcf, 0xd4));
@@ -216,40 +218,108 @@ static void draw_window(struct window *w, bool focused) {
     }
 }
 
-static struct rect taskbar_button(int slot) {
-    return (struct rect){ 92 + slot * 172, back.h - TASKBAR_H + 6, 164, TASKBAR_H - 12 };
+/* El muelle: el botón M y un ícono por ventana, centrado abajo. */
+static struct rect dock_rect(void) {
+    int32_t n = 1 + window_count;
+    int32_t w = 16 * 2 + n * DOCK_ICON + (n - 1) * 12 + 13;
+    return (struct rect){ (back.w - w) / 2, back.h - DOCK_H + 8, w, DOCK_ICON + 16 };
 }
 
-static void draw_taskbar(void) {
-    struct rect bar = { 0, back.h - TASKBAR_H, back.w, TASKBAR_H };
-    gfx_blend(&back, bar, RGB(0x18, 0x1c, 0x24), 215);
-    gfx_fill(&back, (struct rect){ 0, bar.y, back.w, 1 }, RGB(0x3a, 0x42, 0x50));
-    struct rect start = { 8, bar.y + 6, 76, TASKBAR_H - 12 };
-    gfx_fill(&back, start, C_BORDER_FOCUS);
-    gfx_text(&back, start.x + 22, start.y + 6, "MONE", RGB(0xff, 0xff, 0xff), start);
-    int focus = top_window();
+/* slot 0 es el botón M; slot i + 1 es la ventana i. */
+static struct rect dock_icon(int slot) {
+    struct rect d = dock_rect();
+    int32_t x = d.x + 16 + slot * (DOCK_ICON + 12) + (slot > 0 ? 13 : 0);
+    return (struct rect){ x, d.y + 8, DOCK_ICON, DOCK_ICON };
+}
+
+static void draw_icon(struct rect r, int kind) {
+    struct rect clip = r;
+    if (kind < 0) { /* Botón M: degradado de colores. */
+        gfx_round_gradient(&back, r, 12, RGB(0xff, 0x7a, 0x59), RGB(0x5b, 0x6c, 0xff));
+        gfx_text_big(&back, r.x + 16, r.y + 8, "M", RGB(0xff, 0xff, 0xff), clip, 2);
+        return;
+    }
+    if (kind == WIN_CONSOLE) {
+        gfx_round_blend(&back, r, 12, RGB(0x1b, 0x1f, 0x27), 255);
+        gfx_text(&back, r.x + 14, r.y + 16, ">_", RGB(0x6e, 0xe7, 0xa8), clip);
+    } else if (kind == WIN_ABOUT) {
+        gfx_round_gradient(&back, r, 12, RGB(0x6f, 0xa8, 0xff), RGB(0x3a, 0x6f, 0xe0));
+        gfx_text_big(&back, r.x + 16, r.y + 8, "i", RGB(0xff, 0xff, 0xff), clip, 2);
+    } else {
+        gfx_round_gradient(&back, r, 12, RGB(0xff, 0xd8, 0x6b), RGB(0xff, 0xa8, 0x3a));
+        gfx_text(&back, r.x + 8, r.y + 16, "Hola", RGB(0x5a, 0x33, 0x00), clip);
+    }
+}
+
+static void draw_dock(void) {
+    struct rect d = dock_rect();
+    gfx_round_blend(&back, (struct rect){ d.x, d.y + 3, d.w, d.h }, 22, 0, 40); /* Sombra. */
+    gfx_round_blend(&back, d, 22, RGB(0xf4, 0xf6, 0xfb), 150);
+    draw_icon(dock_icon(0), -1);
+    struct rect sep = dock_icon(1);
+    gfx_fill(&back, (struct rect){ sep.x - 13, d.y + 14, 1, d.h - 28 }, RGB(0x9a, 0xa3, 0xb3));
     for (int i = 0; i < window_count; i++) {
-        struct rect b = taskbar_button(i);
-        uint32_t bg = i == focus ? RGB(0x46, 0x52, 0x66) : RGB(0x2a, 0x31, 0x3d);
-        gfx_fill(&back, b, bg);
-        if (windows[i].visible) {
-            gfx_fill(&back, (struct rect){ b.x + 6, b.y + b.h - 3, b.w - 12, 2 }, C_BORDER_FOCUS);
+        struct rect r = dock_icon(i + 1);
+        draw_icon(r, windows[i].kind);
+        if (windows[i].visible) { /* Punto: la ventana está abierta. */
+            gfx_round_blend(&back, (struct rect){ r.x + r.w / 2 - 2, r.y + r.h + 3, 5, 5 }, 2,
+                            RGB(0x2a, 0x31, 0x3d), 255);
         }
-        gfx_text(&back, b.x + 10, b.y + 6, windows[i].title, RGB(0xe6, 0xe9, 0xee),
-                 (struct rect){ b.x + 4, b.y, b.w - 8, b.h });
     }
+}
+
+/* Día de la semana (0 = domingo), método de Sakamoto. */
+static int weekday(int y, int m, int d) {
+    static const int t[12] = { 0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4 };
+    if (m < 3) y--;
+    return (y + y / 4 - y / 100 + y / 400 + t[(m - 1) % 12] + d) % 7;
+}
+
+static void draw_topbar(void) {
+    struct rect bar = { 0, 0, back.w, TOPBAR_H };
+    gfx_blend(&back, bar, RGB(0x1a, 0x1d, 0x2a), 170);
+    uint32_t white = RGB(0xff, 0xff, 0xff), soft = RGB(0xdd, 0xe2, 0xec);
+    /* Logo y nombre. */
+    gfx_round_gradient(&back, (struct rect){ 12, 6, 18, 18 }, 5, RGB(0xff, 0x7a, 0x59), RGB(0x5b, 0x6c, 0xff));
+    gfx_text(&back, 38, 7, "M O N E", white, bar);
+    /* Escritorios (por ahora uno). */
+    struct rect tab = { 112, 4, 120, 22 };
+    gfx_round_blend(&back, tab, 8, white, 235);
+    gfx_text(&back, tab.x + 12, tab.y + 3, "Escritorio 1", RGB(0x1d, 0x23, 0x2b), tab);
+
+    int32_t x = back.w - 12;
     struct rtc_time t;
-    if (rtc_read(&t)) {
-        char clock[24] = "00:00   00/00/0000";
-        clock[0] = (char)('0' + t.hour / 10); clock[1] = (char)('0' + t.hour % 10);
-        clock[3] = (char)('0' + t.minute / 10); clock[4] = (char)('0' + t.minute % 10);
-        clock[8] = (char)('0' + t.day / 10); clock[9] = (char)('0' + t.day % 10);
-        clock[11] = (char)('0' + t.month / 10); clock[12] = (char)('0' + t.month % 10);
-        clock[14] = (char)('0' + t.year / 1000 % 10); clock[15] = (char)('0' + t.year / 100 % 10);
-        clock[16] = (char)('0' + t.year / 10 % 10); clock[17] = (char)('0' + t.year % 10);
-        int32_t w = gfx_text_width(clock);
-        gfx_text(&back, back.w - w - 14, bar.y + 12, clock, RGB(0xe6, 0xe9, 0xee), bar);
+    if (rtc_read(&t) && t.month >= 1 && t.month <= 12) {
+        static const char *const days[7] = { "dom", "lun", "mar", "mié", "jue", "vie", "sáb" };
+        static const char *const months[12] = { "ene", "feb", "mar", "abr", "may", "jun",
+                                                "jul", "ago", "sep", "oct", "nov", "dic" };
+        char clock[40] = "";
+        char num[12];
+        append(clock, sizeof(clock), days[weekday(t.year, t.month, t.day)]);
+        append(clock, sizeof(clock), " ");
+        format_num(num, t.day);
+        append(clock, sizeof(clock), num);
+        append(clock, sizeof(clock), " ");
+        append(clock, sizeof(clock), months[t.month - 1]);
+        append(clock, sizeof(clock), " · ");
+        char hm[6] = "00:00";
+        hm[0] = (char)('0' + t.hour / 10 % 10); hm[1] = (char)('0' + t.hour % 10);
+        hm[3] = (char)('0' + t.minute / 10 % 10); hm[4] = (char)('0' + t.minute % 10);
+        append(clock, sizeof(clock), hm);
+        int32_t w = gfx_text_width(clock) + 20;
+        x -= w;
+        struct rect pill = { x, 4, w, 22 };
+        gfx_round_blend(&back, pill, 8, white, 30);
+        gfx_text(&back, x + 10, 7, clock, white, pill);
+        x -= 8;
     }
+    /* Idioma: español e inglés, los dos principales. */
+    struct rect lang = { x - 64, 4, 64, 22 };
+    gfx_round_blend(&back, lang, 8, white, 30);
+    struct rect es = { lang.x + 4, 7, 26, 16 };
+    gfx_round_blend(&back, es, 5, white, 255);
+    gfx_text(&back, es.x + 5, es.y, "ES", RGB(0x1d, 0x23, 0x2b), es);
+    gfx_text(&back, lang.x + 38, 7, "EN", soft, lang);
 }
 
 /* Flecha del puntero: '#' borde, '.' relleno. */
@@ -285,29 +355,35 @@ static void compose(void) {
         struct window *w = &windows[order[i]];
         if (w->visible) draw_window(w, order[i] == focus);
     }
-    draw_taskbar();
+    draw_topbar();
+    draw_dock();
     draw_cursor();
     present();
 }
 
-static void make_wallpaper(void) {
-    /* Degradado azul de arriba abajo con un brillo suave en el centro. */
-    gfx_gradient(&wallpaper, (struct rect){ 0, 0, wallpaper.w, wallpaper.h },
-                 RGB(0x2d, 0x5f, 0xb8), RGB(0x10, 0x23, 0x4a));
-    int32_t cx = wallpaper.w / 2, cy = wallpaper.h / 3;
-    int32_t radius = wallpaper.w / 2;
+static void glow(int32_t cx, int32_t cy, int32_t radius, uint32_t color, int32_t strength) {
+    int64_t r2 = (int64_t)radius * radius;
     for (int32_t y = 0; y < wallpaper.h; y += 2) {
         for (int32_t x = 0; x < wallpaper.w; x += 2) {
-            int64_t dx = x - cx, dy = (y - cy) * 2;
-            int64_t d2 = dx * dx + dy * dy, r2 = (int64_t)radius * radius;
+            int64_t dx = x - cx, dy = y - cy;
+            int64_t d2 = dx * dx + dy * dy;
             if (d2 >= r2) continue;
-            uint8_t a = (uint8_t)(60 - d2 * 60 / r2);
-            gfx_blend(&wallpaper, (struct rect){ x, y, 2, 2 }, RGB(0x8f, 0xc4, 0xff), a);
+            int64_t f = r2 - d2; /* Se apaga suave hacia el borde. */
+            uint8_t a = (uint8_t)(strength * (f * f / r2) / r2);
+            gfx_blend(&wallpaper, (struct rect){ x, y, 2, 2 }, color, a);
         }
     }
-    const char *name = "MONE";
-    gfx_text(&wallpaper, wallpaper.w - 60, wallpaper.h - TASKBAR_H - 28, name,
-             RGB(0x9d, 0xb8, 0xe6), (struct rect){ 0, 0, wallpaper.w, wallpaper.h });
+}
+
+static void make_wallpaper(void) {
+    /* Azul de fondo, un brillo naranja arriba a la izquierda y uno verde
+     * azulado abajo, como en el diseño del escritorio. */
+    gfx_gradient(&wallpaper, (struct rect){ 0, 0, wallpaper.w, wallpaper.h },
+                 RGB(0x3b, 0x5c, 0xc4), RGB(0x10, 0x3a, 0x66));
+    int32_t w = wallpaper.w, h = wallpaper.h;
+    glow(w / 6, h / 6, w * 3 / 5, RGB(0xff, 0x86, 0x58), 255);
+    glow(w / 3, 0, w / 3, RGB(0xff, 0xb8, 0x6e), 120);
+    glow(w * 5 / 9, h + h / 10, w / 2, RGB(0x1c, 0xc9, 0xa6), 220);
 }
 
 /* --- Ventanas --- */
@@ -332,17 +408,22 @@ static int window_at(int32_t x, int32_t y) {
 
 static void keep_on_screen(struct window *w) {
     /* La barra de título siempre queda al alcance del mouse. */
-    int32_t max_y = back.h - TASKBAR_H - TITLE_H;
-    if (w->r.y < 0) w->r.y = 0;
+    int32_t max_y = back.h - DOCK_H - TITLE_H;
+    if (w->r.y < TOPBAR_H) w->r.y = TOPBAR_H;
     if (w->r.y > max_y) w->r.y = max_y;
     if (w->r.x > back.w - 80) w->r.x = back.w - 80;
     if (w->r.x + w->r.w < 80) w->r.x = 80 - w->r.w;
 }
 
 static void on_press(int32_t x, int32_t y) {
-    if (y >= back.h - TASKBAR_H) {
+    if (y < TOPBAR_H) return; /* La barra de arriba todavía no tiene menús. */
+    if (rect_contains(dock_rect(), x, y)) {
+        if (rect_contains(dock_icon(0), x, y)) { /* Botón M: "Acerca de". */
+            raise(1);
+            return;
+        }
         for (int i = 0; i < window_count; i++) {
-            if (rect_contains(taskbar_button(i), x, y)) {
+            if (rect_contains(dock_icon(i + 1), x, y)) {
                 if (windows[i].visible && top_window() == i) {
                     windows[i].visible = false;
                     log_event("escondida", windows[i].title);
@@ -351,9 +432,6 @@ static void on_press(int32_t x, int32_t y) {
                 }
                 return;
             }
-        }
-        if (x < 88) { /* Botón MONE: "Acerca de". */
-            raise(1);
         }
         return;
     }
@@ -447,12 +525,12 @@ static bool setup(void) {
     /* Consola: 80 x 25 letras si caben. */
     int32_t cols = 80, rows = 25;
     while (cols * FONT_W + 12 > sw - 40 && cols > 40) cols--;
-    while (rows * FONT_H + 12 + TITLE_H > sh - TASKBAR_H - 40 && rows > 10) rows--;
+    while (rows * FONT_H + 12 + TITLE_H > sh - DOCK_H - TOPBAR_H - 30 && rows > 10) rows--;
     int32_t cw = cols * FONT_W + 12, ch = rows * FONT_H + 12;
     struct window *con = &windows[0];
     con->kind = WIN_CONSOLE;
     con->title = "Consola de MONE";
-    con->r = (struct rect){ 40, 40, cw + 2, ch + TITLE_H + 1 };
+    con->r = (struct rect){ 40, TOPBAR_H + 20, cw + 2, ch + TITLE_H + 1 };
     if (!alloc_surface(&con->content, cw, ch)) return false;
     static const uint32_t bg = 0x101418, fg = 0xd8dee9;
     console_term = flanterm_fb_init(term_alloc, term_free, con->content.px,

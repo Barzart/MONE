@@ -145,3 +145,67 @@ void gfx_round_corners(struct surface *s, struct rect r, int32_t radius, uint32_
         }
     }
 }
+
+/* Cuántos puntos se mete la fila j (contada desde el borde) en una esquina
+ * redonda de ese radio. */
+static int32_t corner_inset(int32_t j, int32_t radius) {
+    if (j >= radius) return 0;
+    int32_t dy = radius - j;
+    int32_t i = 0;
+    while (i < radius && (radius - i) * (radius - i) + dy * dy > radius * radius + radius) i++;
+    return i;
+}
+
+static int32_t round_inset(struct rect r, int32_t y, int32_t radius) {
+    int32_t j = y - r.y, k = r.y + r.h - 1 - y;
+    return corner_inset(j < k ? j : k, radius);
+}
+
+void gfx_round_blend(struct surface *s, struct rect r, int32_t radius, uint32_t color, uint8_t alpha) {
+    struct rect c;
+    if (!clip_to(s, r, &c)) return;
+    if (radius * 2 > r.w) radius = r.w / 2;
+    if (radius * 2 > r.h) radius = r.h / 2;
+    for (int32_t y = c.y; y < c.y + c.h; y++) {
+        int32_t in = round_inset(r, y, radius);
+        int32_t x0 = r.x + in > c.x ? r.x + in : c.x;
+        int32_t x1 = r.x + r.w - in < c.x + c.w ? r.x + r.w - in : c.x + c.w;
+        uint32_t *row = s->px + (size_t)y * (size_t)s->pitch;
+        for (int32_t x = x0; x < x1; x++) row[x] = alpha == 255 ? color : mix(row[x], color, alpha);
+    }
+}
+
+void gfx_round_gradient(struct surface *s, struct rect r, int32_t radius, uint32_t top, uint32_t bottom) {
+    struct rect c;
+    if (r.h <= 0 || !clip_to(s, r, &c)) return;
+    if (radius * 2 > r.w) radius = r.w / 2;
+    if (radius * 2 > r.h) radius = r.h / 2;
+    for (int32_t y = c.y; y < c.y + c.h; y++) {
+        uint32_t color = mix(top, bottom, (uint32_t)((y - r.y) * 255 / (r.h > 1 ? r.h - 1 : 1)));
+        int32_t in = round_inset(r, y, radius);
+        int32_t x0 = r.x + in > c.x ? r.x + in : c.x;
+        int32_t x1 = r.x + r.w - in < c.x + c.w ? r.x + r.w - in : c.x + c.w;
+        uint32_t *row = s->px + (size_t)y * (size_t)s->pitch;
+        for (int32_t x = x0; x < x1; x++) row[x] = color;
+    }
+}
+
+int32_t gfx_text_big(struct surface *s, int32_t x, int32_t y, const char *utf8, uint32_t color,
+                     struct rect clip, int32_t scale) {
+    if (scale < 1) scale = 1;
+    if (scale > 8) scale = 8;
+    int32_t start = x;
+    while (*utf8 != '\0') {
+        uint8_t ch = to_cp437(utf8_next(&utf8));
+        const uint8_t *glyph = gfx_font8x16 + ch * 16;
+        for (int32_t gy = 0; gy < FONT_H; gy++) {
+            for (int32_t gx = 0; gx < FONT_W; gx++) {
+                if (!(glyph[gy] & (0x80 >> gx))) continue;
+                struct rect dot = { x + gx * scale, y + gy * scale, scale, scale }, d;
+                if (rect_intersect(dot, clip, &d)) gfx_fill(s, d, color);
+            }
+        }
+        x += FONT_W * scale;
+    }
+    return x - start;
+}
