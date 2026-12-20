@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include "console.h"
 #include "heap.h"
+#include "spinlock.h"
 #include "pmm.h"
 #include "vmm.h"
 
@@ -82,7 +83,19 @@ void heap_init(void) {
     }
 }
 
+/* Un solo hilo (y procesador) a la vez dentro del montículo. */
+static struct spinlock heap_lock;
+
+static void *kmalloc_locked(size_t size);
+
 void *kmalloc(size_t size) {
+    uint64_t flags = spin_lock(&heap_lock);
+    void *p = kmalloc_locked(size);
+    spin_unlock(&heap_lock, flags);
+    return p;
+}
+
+static void *kmalloc_locked(size_t size) {
     if (size == 0) {
         return NULL;
     }
@@ -145,7 +158,9 @@ void kfree(void *ptr) {
         return;
     }
     struct block *b = (struct block *)((uint8_t *)ptr - HEADER_SIZE);
+    uint64_t flags = spin_lock(&heap_lock);
     if (b->magic != MAGIC_USED) {
+        spin_unlock(&heap_lock, flags);
         kpanic("kfree con un puntero invalido o liberado dos veces: %p", ptr);
     }
     b->magic = MAGIC_FREE;
@@ -153,6 +168,7 @@ void kfree(void *ptr) {
     if (b->prev != NULL && b->prev->magic == MAGIC_FREE) {
         merge_with_next(b->prev);
     }
+    spin_unlock(&heap_lock, flags);
 }
 
 uint64_t heap_size(void) {

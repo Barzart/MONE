@@ -79,4 +79,9 @@ bool vfs_is_system_path(const char *path);
  * FAT_ERR_PROTECTED / FAT_ERR_DENIED. Las funciones de vfs ya lo revisan. */
 int vfs_access(const char *path, bool write);
 
+/* Ruta tal como la entiende el disco ("/A/./b/../C." -> "/a/c"). Devuelve
+ * cuántos trozos tiene, o -1 si no cabe. */
+#define VFS_PATH_MAX 512
+int vfs_normalize(const char *path, char *out, size_t size);
+
 #endif

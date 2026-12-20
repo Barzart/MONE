@@ -258,6 +258,7 @@ struct ntobj *nt_thread_object(struct thread *t) {
 
 void nt_thread_exit(struct thread *t, uint32_t status, bool last) {
     nt_unlock(t->process); /* Si el hilo termina en medio de una llamada. */
+    nt_mutants_abandon(t);
     struct nt_thread *nt = (struct nt_thread *)nt_thread_object(t);
     if (nt == NULL) return;
     uint64_t flags;
@@ -281,6 +282,7 @@ void nt_process_cleanup(struct process *p) {
     uint64_t flags = sched_lock();
     for (struct thread *t = sched_threads(); t != NULL; t = t->next) {
         if (t->process == p && t->ntobj != NULL) {
+            nt_mutants_abandon(t);
             struct nt_thread *nt = (struct nt_thread *)t->ntobj;
             nt->exited = true;
             nt->exit_status = p->nt_exit_status;

@@ -5,6 +5,7 @@
 #include <limine.h>
 #include "console.h"
 #include "pmm.h"
+#include "spinlock.h"
 
 void *memset(void *dest, int c, size_t n);
 
@@ -86,28 +87,38 @@ void pmm_init(struct limine_memmap_response *memmap, uint64_t hhdm) {
     }
 }
 
+/* Protege el mapa de páginas: un cambio de hilo (o, más adelante, otro
+ * procesador) a mitad de pedir o devolver una página la daría dos veces. */
+static struct spinlock pmm_lock;
+
 uint64_t pmm_alloc_page(void) {
+    uint64_t flags = spin_lock(&pmm_lock);
     for (uint64_t n = 0; n < bitmap_pages; n++) {
         uint64_t page = (search_hint + n) % bitmap_pages;
         if (!bit_test(page)) {
             bit_set(page);
             free_count--;
             search_hint = page + 1;
+            spin_unlock(&pmm_lock, flags);
             uint64_t phys = page * PAGE_SIZE;
-            memset(phys_to_virt(phys), 0, PAGE_SIZE);
+            memset(phys_to_virt(phys), 0, PAGE_SIZE); /* Nada de lo que tenía otro programa. */
             return phys;
         }
     }
+    spin_unlock(&pmm_lock, flags);
     return 0;
 }
 
 void pmm_free_page(uint64_t phys) {
     uint64_t page = phys / PAGE_SIZE;
+    uint64_t flags = spin_lock(&pmm_lock);
     if (phys % PAGE_SIZE != 0 || page >= bitmap_pages || !bit_test(page)) {
+        spin_unlock(&pmm_lock, flags);
         kpanic("liberacion de pagina fisica invalida: %lx", phys);
     }
     bit_clear(page);
     free_count++;
+    spin_unlock(&pmm_lock, flags);
 }
 
 uint64_t pmm_total_pages(void) {

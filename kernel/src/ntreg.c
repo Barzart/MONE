@@ -320,6 +320,26 @@ static ntstatus walk(struct reg_key *start, const uint16_t *path, uint32_t len, 
     return STATUS_SUCCESS;
 }
 
+/* Apps aisladas (etapa 7b): solo cambian el registro del usuario
+ * (\Registry\User), no el de la máquina, que ven todos los programas. */
+static bool may_write(const struct reg_key *k) {
+    struct process *p = process_current();
+    if (p == NULL || !p->isolated) return true;
+    while (k->parent != NULL && k->parent->parent != NULL) k = k->parent;
+    static const uint16_t user[] = { 'U', 's', 'e', 'r' };
+    return k->parent != NULL && same_name(k->name, k->name_len, user, 4);
+}
+
+/* Quita una clave recién creada que no tiene hijos ni valores. Con el candado. */
+static void unlink_new_key(struct reg_key *k) {
+    struct reg_key **link = &k->parent->children;
+    while (*link != k) link = &(*link)->next;
+    *link = k->next;
+    k->parent->subkeys--;
+    k->deleted = true;
+    ntobj_unref(&k->obj); /* La referencia del árbol. */
+}
+
 /* Abre o crea la clave de attr y devuelve un handle en out. */
 static ntstatus open_key(uint64_t out, uint64_t attr, bool create, uint64_t disposition) {
     if (!init()) return STATUS_NO_MEMORY;
@@ -339,6 +359,12 @@ static ntstatus open_key(uint64_t out, uint64_t attr, bool create, uint64_t disp
         if (st == STATUS_SUCCESS) {
             lock();
             st = walk(start, path, len, create, &created, &k);
+            if (st == STATUS_SUCCESS && created && !may_write(k)) {
+                unlink_new_key(k);
+                ntobj_unref(&k->obj); /* La de walk. */
+                k = NULL;
+                st = STATUS_ACCESS_DENIED;
+            }
             unlock();
         }
     }
@@ -477,7 +503,8 @@ ntstatus nt_NtSetValueKey(struct interrupt_frame *f, const uint64_t *a) {
         return STATUS_ACCESS_VIOLATION;
     }
     lock();
-    if (k->deleted) st = STATUS_KEY_DELETED;
+    if (!may_write(k)) st = STATUS_ACCESS_DENIED;
+    else if (k->deleted) st = STATUS_KEY_DELETED;
     else if (!set_value(k, name, len, (uint32_t)a[3], data, size)) st = STATUS_INSUFFICIENT_RESOURCES;
     unlock();
     kfree(data);
@@ -493,6 +520,7 @@ ntstatus nt_NtDeleteValueKey(struct interrupt_frame *f, const uint64_t *a) {
     uint32_t len;
     ntstatus st = get_name(a[1], name, REG_NAME_MAX, &len);
     if (st != STATUS_SUCCESS) return st;
+    if (!may_write(k)) return STATUS_ACCESS_DENIED;
     lock();
     st = STATUS_OBJECT_NAME_NOT_FOUND;
     for (struct reg_value **link = &k->values; !k->deleted && *link != NULL; link = &(*link)->next) {
@@ -641,6 +669,7 @@ ntstatus nt_NtDeleteKey(struct interrupt_frame *f, const uint64_t *a) {
     struct reg_key *k = key_from_handle(a[0]);
     if (k == NULL) return STATUS_INVALID_HANDLE;
     ntstatus st = STATUS_SUCCESS;
+    if (!may_write(k)) return STATUS_ACCESS_DENIED;
     lock();
     if (k->deleted) st = STATUS_KEY_DELETED;
     else if (k->children != NULL || k->parent == NULL || k->parent->parent == NULL

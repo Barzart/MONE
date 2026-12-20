@@ -30,6 +30,7 @@ struct thread {
     uint64_t gs_base;        /* Programas de Windows: el TEB del hilo (gs:0). */
     struct ntobj *ntobj;     /* Programas de Windows: el objeto "hilo" (ver nt.h). */
     volatile bool nt_alerted; /* NtAlertThreadByThreadId pendiente. */
+    volatile bool nt_wake_pending; /* Algo cambió mientras miraba si esperar (ntsync.c). */
     int nt_in_exception;      /* Excepciones entregadas sin NtContinue (evita bucles). */
     /* Hilos de programas: dónde entra en modo usuario la primera vez. */
     uint64_t user_rip, user_rsp, user_arg;
@@ -38,6 +39,7 @@ struct thread {
     volatile uint32_t suspend_count; /* > 0: se detiene antes de volver al programa. */
     void *fpu_alloc;
     int fs_system;           /* > 0: el kernel usa sus archivos protegidos (users.c). */
+    const char *spawn_isolate_dir; /* No NULL: el próximo proceso que cree este hilo es una app aislada. */
     struct thread *next;     /* Lista de todos los hilos. */
 };
 
@@ -64,6 +66,9 @@ struct thread *thread_current(void);
 /* Cede el procesador a otro hilo listo. */
 void thread_yield(void);
 void thread_sleep_ms(uint64_t ms);
+/* Duerme como mucho ms, salvo que *a o *b ya estén en true (se mira con las
+ * interrupciones desactivadas: un aviso que llega justo antes no se pierde). */
+void thread_sleep_unless(uint64_t ms, volatile bool *a, volatile bool *b);
 __attribute__((noreturn)) void thread_exit(void);
 
 /* Lo llama el temporizador en cada pulso: despierta hilos y reparte turnos. */

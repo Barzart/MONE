@@ -127,6 +127,7 @@ static void cmd_help(void) {
             "  borrar-usuario <n>  borra un usuario (solo administradores)\n"
             "  contrasena          cambia tu contrasena\n"
             "  salir               cierra la sesion\n"
+            "  aislado <programa>  abre un programa aislado: solo ve su carpeta y la tuya\n"
             "  tiempo              tiempo desde el arranque\n"
             "  rastreo             muestra (o deja de mostrar) las llamadas\n"
             "                      de los programas de Windows\n"
@@ -164,7 +165,7 @@ static bool find_exe(const char *name, char *path, size_t size, void **data, siz
     return false;
 }
 
-static struct process *start(const char *line) {
+static struct process *start(const char *line, bool isolated) {
     /* "programa argumentos...": los argumentos son para programas de Windows. */
     char name[128];
     size_t nlen = 0;
@@ -180,7 +181,11 @@ static struct process *start(const char *line) {
     if (!has_char(name, '/')) {
         const struct program *prog = program_find(name);
         if (prog != NULL) {
-            return process_spawn(prog->name, prog->start, (size_t)(prog->end - prog->start));
+            /* Incluido en el kernel: aislado, no lee nada más que /sistema. */
+            thread_current()->spawn_isolate_dir = isolated ? "/sistema" : NULL;
+            struct process *p = process_spawn(prog->name, prog->start, (size_t)(prog->end - prog->start));
+            thread_current()->spawn_isolate_dir = NULL;
+            return p;
         }
     }
 
@@ -219,20 +224,41 @@ static struct process *start(const char *line) {
         pname[n] = base[n];
     }
     pname[n] = '\0';
+    /* Aislada: su carpeta es la del programa (por ejemplo /programas/7-zip). */
+    char app_dir[96];
+    if (isolated) {
+        if (vfs_normalize(path, app_dir, sizeof(app_dir)) < 0) {
+            kfree(data);
+            return NULL;
+        }
+        for (size_t i = 0, last = 0; ; i++) {
+            if (app_dir[i] == '/') last = i;
+            if (app_dir[i] == '\0') { app_dir[last > 0 ? last : 1] = '\0'; break; }
+        }
+        thread_current()->spawn_isolate_dir = app_dir;
+    }
     struct nt_spawn_opts opts = { .args = args };
     struct process *p = pe_is_pe(data, size) ? nt_spawn_ex(pname, path, data, size, &opts)
                                              : process_spawn(pname, data, size);
+    thread_current()->spawn_isolate_dir = NULL;
     kfree(data);
     return p;
 }
 
-static void cmd_run(const char *name, bool wait) {
-    struct process *p = start(name);
+static void cmd_run(const char *name, bool wait, bool isolated) {
+    struct process *p = start(name, isolated);
     if (p == NULL) {
         kprintf("No se pudo poner en marcha '%s'.\n", name);
         return;
     }
-    kprintf("Proceso %d (%s) en marcha.\n", p->pid, p->name);
+    if (p->isolated) {
+        bool sys = p->app_dir[0] == '\0' || (p->app_dir[1] == 's' && p->app_dir[2] == 'i'
+                                              && p->app_dir[3] == 's' && p->app_dir[8] == '\0');
+        kprintf("Proceso %d (%s) en marcha, aislado: solo ve /sistema%s%s y la carpeta de %s.\n",
+                p->pid, p->name, sys ? "" : ", ", sys ? "" : p->app_dir, p->user.name);
+    } else {
+        kprintf("Proceso %d (%s) en marcha.\n", p->pid, p->name);
+    }
     if (wait) {
         int code = process_wait(p);
         kprintf("Proceso %d (%s) termino con codigo %d.\n", p->pid, p->name, code);
@@ -507,8 +533,9 @@ static void cmd_ps(void) {
     uint64_t flags = sched_lock();
     for (struct thread *t = sched_threads(); t != NULL; t = t->next) {
         if (t->process != NULL) {
-            kprintf("  %4d  %-10s  %7d  %s\n", t->id, thread_state_name(t->state),
-                    t->process->pid, t->name);
+            kprintf("  %4d  %-10s  %7d  %s (%s%s)\n", t->id, thread_state_name(t->state),
+                    t->process->pid, t->name, t->process->user.name[0] ? t->process->user.name : "sistema",
+                    t->process->isolated ? ", aislado" : "");
         } else {
             kprintf("  %4d  %-10s  %7s  %s\n", t->id, thread_state_name(t->state), "kernel", t->name);
         }
@@ -566,9 +593,11 @@ static void execute(char *line) {
     } else if (str_eq(line, "programas")) {
         cmd_programs();
     } else if (str_eq(line, "ejecutar")) {
-        cmd_run(args, false);
+        cmd_run(args, false, false);
     } else if (str_eq(line, "esperar")) {
-        cmd_run(args, true);
+        cmd_run(args, true, false);
+    } else if (str_eq(line, "aislado")) {
+        cmd_run(args, true, true);
     } else if (str_eq(line, "ps")) {
         cmd_ps();
     } else if (str_eq(line, "quien")) {

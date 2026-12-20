@@ -20,7 +20,7 @@
 #   6b. seguridad (etapa 7b): ningún programa ni la consola puede cambiar
 #      /sistema, y las direcciones cambian en cada ejecución (ASLR); se crea
 #      el primer usuario, otro usuario normal no puede tocar lo ajeno y una
-#      contraseña equivocada no entra,
+#      contraseña equivocada no entra; una app aislada solo toca lo suyo,
 #   7. el escritorio: se abre, se arrastra una ventana con el mouse, un clic
 #      trae la consola al frente, un programa de Windows abre su ventana
 #      (se escribe en ella y se aprietan sus botones), otro con menú,
@@ -292,6 +292,22 @@ probar() {
         teclear "$sock" "arturo"
         teclear "$sock" "Camaron26"
         esperar_n "$log" "Sesion iniciada: arturo (administrador)" 2 || resultado="FALLO (arturo no pudo volver)"
+    fi
+    if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
+        # Apps aisladas: cmd.exe aislado no lee un archivo de la raíz ni
+        # escribe fuera de la carpeta del usuario, pero sí escribe en ella.
+        teclear "$sock" "escribir /secreto.txt clave1234"
+        teclear "$sock" "aislado cmd.exe /c type C:\\secreto.txt"
+        esperar "$log" "aislado: solo ve /sistema" || resultado="FALLO (no abrio un programa aislado)"
+        esperar "$log" "(cmd) termino con codigo" || resultado="FALLO (cmd.exe aislado)"
+        teclear "$sock" "aislado cmd.exe /c echo hola aislado> C:\\usuarios\\arturo\\aislado.txt"
+        teclear "$sock" "aislado cmd.exe /c echo malo> C:\\malo.txt"
+        esperar_n "$log" "(cmd) termino con codigo" 3 || resultado="FALLO (cmd.exe aislado no termino)"
+        teclear "$sock" "leer /usuarios/arturo/aislado.txt"
+        esperar "$log" "hola aislado" || resultado="FALLO (la app aislada no pudo usar la carpeta del usuario)"
+        teclear "$sock" "leer /malo.txt"
+        esperar "$log" "No se pudo leer '/malo.txt'" || resultado="FALLO (la app aislada escribio fuera de su lugar)"
+        if [ "$(grep -ac clave1234 "$log")" != "1" ]; then resultado="FALLO (la app aislada leyo un archivo ajeno)"; fi
     fi
     if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
         teclear "$sock" "esperar cmd.exe /c ver"

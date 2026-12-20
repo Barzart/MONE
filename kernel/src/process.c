@@ -20,6 +20,8 @@
 #define USER_STACK_TOP   0x00007ffffff00000ULL
 #define USER_STACK_PAGES 16
 
+void nt_wake_waiters(struct process *p);
+
 static struct process *processes;
 static int next_pid = 1;
 
@@ -65,6 +67,17 @@ struct process *process_create(const char *name) {
     }
     copy_name(p->name, name);
     p->user = *users_current();
+    struct process *parent = process_current();
+    const char *iso = thread_current()->spawn_isolate_dir;
+    if (parent != NULL && parent->isolated) {
+        p->isolated = true;
+        for (size_t i = 0; i < sizeof(p->app_dir); i++) p->app_dir[i] = parent->app_dir[i];
+    } else if (iso != NULL) {
+        p->isolated = true;
+        size_t i = 0;
+        for (; iso[i] != '\0' && i + 1 < sizeof(p->app_dir); i++) p->app_dir[i] = iso[i];
+        p->app_dir[i] = '\0';
+    }
     uint32_t r[2];
     random_bytes(r, sizeof(r));
     p->aslr_stack = (uint64_t)(r[0] & 0xffff) * PAGE_SIZE;                /* hasta 256 MiB */
@@ -223,6 +236,7 @@ void process_thread_exit(int code) {
             }
         }
         p->state = PROCESS_EXITED;
+        nt_wake_waiters(p); /* Quien espera que termine (su padre) sigue ya. */
     }
     thread_exit();
 }

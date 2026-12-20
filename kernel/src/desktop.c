@@ -156,6 +156,15 @@ static bool is_popup(const struct window *w) {
     return w->kind == WIN_APP && (w->flags & MUI_FLAG_POPUP);
 }
 
+/* ¿Va al muelle? Las ventanas normales sí; las listas y menús que se
+ * despliegan no, salvo que sean grandes (más de un cuarto de la pantalla):
+ * así una ventana sin marco grande siempre se puede esconder, y un programa
+ * no puede tapar el escritorio con una que no se quita. */
+static bool in_dock(const struct window *w) {
+    if (!is_popup(w)) return true;
+    return (int64_t)w->r.w * w->r.h * 4 > (int64_t)back.w * back.h;
+}
+
 static bool resizable(const struct window *w) {
     return w->kind == WIN_APP && !(w->flags & (MUI_FLAG_POPUP | MUI_FLAG_FIXED));
 }
@@ -300,7 +309,7 @@ static void draw_window(struct window *w, bool focused) {
 /* El muelle: el botón M y un ícono por ventana, centrado abajo. */
 static int dock_count(void) {
     int n = 0;
-    for (int i = 0; i < MAX_WINDOWS; i++) if (windows[i].used && !is_popup(&windows[i])) n++;
+    for (int i = 0; i < MAX_WINDOWS; i++) if (windows[i].used && in_dock(&windows[i])) n++;
     return n;
 }
 
@@ -320,7 +329,7 @@ static struct rect dock_icon(int slot) {
 /* La ventana del lugar slot del muelle (en el orden en que se abrieron). */
 static int dock_window(int slot) {
     for (int i = 0; i < MAX_WINDOWS; i++) {
-        if (windows[i].used && !is_popup(&windows[i]) && slot-- == 0) return i;
+        if (windows[i].used && in_dock(&windows[i]) && slot-- == 0) return i;
     }
     return 0;
 }
@@ -651,6 +660,7 @@ static void on_press(int32_t x, int32_t y) {
             if (rect_contains(dock_icon(slot + 1), x, y)) {
                 if (windows[i].visible && top_window() == i) {
                     windows[i].visible = false;
+                    if (capture == i) capture = -1;
                     log_event("escondida", windows[i].title);
                 } else {
                     raise(i);
@@ -1006,7 +1016,9 @@ static bool pop_event(struct process *p, struct mui_event *out) {
 }
 
 /* Portapapeles: texto de cualquier programa, para cualquier programa (como
- * en Windows). Lo protege ui_lock; la copia desde el programa se hace antes. */
+ * en Windows). Lo protege ui_lock; la copia desde el programa se hace antes.
+ * Una app aislada solo lo lee si su ventana está al frente (cuando la
+ * persona pega en ella), así no puede espiar lo que se copia en otras. */
 static uint16_t *clip_text;
 static uint32_t clip_bytes, clip_seq;
 
@@ -1038,9 +1050,13 @@ static int64_t clip_call(uint32_t code, uint64_t args) {
     int64_t st = STATUS_SUCCESS;
     ui_lock();
     uint32_t cap = req.bytes;
-    req.bytes = clip_bytes;
+    struct process *p = process_current();
+    int front = top_window();
+    bool allowed = !p->isolated || (active && front >= 0 && windows[front].kind == WIN_APP
+                                    && windows[front].owner == p);
+    req.bytes = allowed ? clip_bytes : 0;
     req.seq = clip_seq;
-    if (req.data != 0 && clip_bytes > 0) {
+    if (allowed && req.data != 0 && clip_bytes > 0) {
         if (cap < clip_bytes) st = STATUS_BUFFER_TOO_SMALL;
         else if (!copy_to_user(req.data, clip_text, clip_bytes)) st = STATUS_ACCESS_VIOLATION;
     }

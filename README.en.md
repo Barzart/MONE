@@ -153,7 +153,23 @@ The full plan (architecture, stages, tools, license and comparison with ReactOS 
   - New commands: `quien`, `usuarios`, `usuario-nuevo <name> [admin]`, `borrar-usuario <name>`, `contrasena` and `salir`.
   - The automatic test creates the administrator, creates "ana", tries a wrong password, logs in as ana and checks she cannot read the user list (not even with `cmd.exe`), enter someone else's folder or install programs.
 
-Next in the plan: the rest of stage 7b (isolated apps) and, at the end, MONE 0.1 on USB.
+- **Stage 7b, part 3: isolated apps.**
+  - `aislado <program>` opens a program in a "box": it can only read `/sistema` and its own folder (for example `/programas/7-Zip`), and can only write to your personal folder and `/temp`. It does not see your other files, other users' files or the rest of the disk.
+  - Programs opened by an isolated program are isolated too.
+  - In the Windows registry, an isolated app can only change the user's part (`HKEY_CURRENT_USER`), not the machine part that all programs share.
+  - Programs were already separated from each other: each one has its own memory and can only open its own child processes.
+  - `ps` shows which user each program belongs to and whether it is isolated.
+  - The automatic test opens an isolated `cmd.exe` and checks that it cannot read or write a file in the root folder, but can write in the user's folder.
+
+- **Stage 7b, part 4: remaining security and stability items.**
+  - Clipboard: an isolated app can only read it while its window is in front (when you paste into it), so it cannot spy on what you copy in other programs.
+  - A large frameless window (more than a quarter of the screen) shows up in the dock and can be hidden: a program can no longer cover the desktop with a window that cannot be removed.
+  - Windows programs' waits no longer check every 10 ms: the thread sleeps until something changes (an event, a mutex, a child that ends) or the deadline passes. It uses less CPU and responds right away.
+  - A mutex whose owner thread ends becomes free and "abandoned", as in Windows. Before, it kept a pointer to a thread that was already freed.
+  - Kernel memory (pages and heap) now has a lock: a thread switch right in the middle can no longer hand out the same memory twice. It also prepares for using several processors.
+  - Still pending for later: letting several threads of the same Windows program make kernel calls at the same time (today they go one at a time per program, which is safer but slower).
+
+Next in the plan: more Windows programs and, at the end, MONE 0.1 on USB.
 
 ## Build and test
 
