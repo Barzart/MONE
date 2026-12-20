@@ -10,6 +10,7 @@
 #include "sched.h"
 #include "utf8.h"
 #include "vfs.h"
+#include "users.h"
 
 void *memcpy(void *dest, const void *src, size_t n);
 void *memset(void *dest, int c, size_t n);
@@ -279,6 +280,7 @@ bool vfs_stat(const char *path, struct vfs_entry *out) {
     int mount;
     const char *rest;
     enum target target;
+    if (vfs_access(path, false) != FAT_OK) return false;
     if (resolve(path, &mount, &rest, &target) != FAT_OK) return false;
     if (target == T_MOUNTS_DIR) {
         memset(out, 0, sizeof(*out));
@@ -297,6 +299,7 @@ bool vfs_stat(const char *path, struct vfs_entry *out) {
 }
 
 bool vfs_list(const char *path, bool (*visit)(const struct vfs_entry *, void *), void *ctx) {
+    if (vfs_access(path, false) != FAT_OK) return false;
     int mount;
     const char *rest;
     enum target target;
@@ -380,48 +383,93 @@ bool vfs_space(const char *path, uint64_t *total, int64_t *free) {
     return true;
 }
 
-/* ¿Es este trozo de ruta "sistema"? Como FAT: sin distinguir mayúsculas y
- * sin puntos ni espacios al final ("SISTEMA.", "sistema "). */
-static bool is_system_name(const char *s, size_t n) {
+/* Copia un trozo de ruta como lo compara FAT: en minúsculas y sin puntos
+ * ni espacios al final ("SISTEMA.", "sistema "). */
+static void fold_name(const char *s, size_t n, char *out, size_t size) {
     while (n > 0 && (s[n - 1] == '.' || s[n - 1] == ' ')) n--;
-    static const char want[] = "sistema";
-    if (n != sizeof(want) - 1) return false;
-    for (size_t i = 0; i < n; i++) {
+    size_t i = 0;
+    for (; i < n && i + 1 < size; i++) {
         char c = s[i];
-        if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
-        if (c != want[i]) return false;
+        out[i] = c >= 'A' && c <= 'Z' ? (char)(c - 'A' + 'a') : c;
     }
-    return true;
+    out[i] = '\0';
+    if (n >= size) out[0] = '\x01'; /* Demasiado largo: no coincide con nada. */
 }
 
-/* ¿La ruta cae en /sistema (o es /sistema)? Se recorre como lo haría el
- * disco, con "." y "..", para que "/programas/../sistema" no la esquive. */
-bool vfs_is_system_path(const char *path) {
+/* Primeros dos trozos de la ruta ya resueltos "." y ".." (como lo haría el
+ * disco), para que "/programas/../sistema" no esquive las reglas. Devuelve
+ * cuántos trozos tiene la ruta. */
+static int path_head(const char *path, char first[32], char second[32]) {
+    /* Pila de los trozos (solo importan los dos primeros). */
+    const char *start[2] = { NULL, NULL };
+    size_t len[2] = { 0, 0 };
     int depth = 0;
-    bool first_is_system = false;
     const char *p = path;
+    first[0] = second[0] = '\0';
     while (*p != '\0') {
         while (*p == '/' || *p == '\\') p++;
-        const char *start = p;
+        const char *s = p;
         while (*p != '\0' && *p != '/' && *p != '\\') p++;
-        size_t n = (size_t)(p - start);
-        if (n == 0 || (n == 1 && start[0] == '.')) continue;
-        if (n == 2 && start[0] == '.' && start[1] == '.') {
+        size_t n = (size_t)(p - s);
+        if (n == 0 || (n == 1 && s[0] == '.')) continue;
+        if (n == 2 && s[0] == '.' && s[1] == '.') {
             if (depth > 0) depth--;
             continue;
         }
-        if (depth == 0) first_is_system = is_system_name(start, n);
+        if (depth < 2) {
+            start[depth] = s;
+            len[depth] = n;
+        }
         depth++;
     }
-    return depth > 0 && first_is_system;
+    if (depth >= 1) fold_name(start[0], len[0], first, 32);
+    if (depth >= 2) fold_name(start[1], len[1], second, 32);
+    return depth;
+}
+
+static bool same(const char *a, const char *b) {
+    while (*a != '\0' && *a == *b) { a++; b++; }
+    return *a == *b;
+}
+
+bool vfs_is_system_path(const char *path) {
+    char first[32], second[32];
+    return path_head(path, first, second) >= 1 && same(first, "sistema");
+}
+
+/* Quién puede tocar qué (etapa 7b):
+ *  - /sistema: todos leen, nadie cambia nada.
+ *  - /configuracion (la lista de usuarios): solo el kernel.
+ *  - /usuarios/<nombre>: solo ese usuario y los administradores.
+ *  - /usuarios y /programas: todos leen, solo los administradores cambian.
+ *  - El resto del disco: todos. */
+int vfs_access(const char *path, bool write) {
+    if (users_system_active()) return FAT_OK;
+    const struct identity *who = users_current();
+    char first[32], second[32];
+    int depth = path_head(path, first, second);
+    if (depth == 0) return FAT_OK;
+    if (same(first, "sistema")) return write ? FAT_ERR_PROTECTED : FAT_OK;
+    if (same(first, "configuracion")) return FAT_ERR_DENIED;
+    if (same(first, "usuarios")) {
+        if (who->admin) return FAT_OK;
+        if (depth >= 2 && who->name[0] != '\0' && same(second, who->name)
+         && (depth >= 3 || !write)) {
+            return FAT_OK; /* Su carpeta (pero no borrarla ni renombrarla). */
+        }
+        return depth == 1 && !write ? FAT_OK : FAT_ERR_DENIED;
+    }
+    if (same(first, "programas") && write && !who->admin) return FAT_ERR_DENIED;
+    return FAT_OK;
 }
 
 /* Volumen FAT para una operación de escritura sobre path. */
 static int writable(const char *path, struct fat_volume **vol, const char **rest) {
     int mount;
     enum target target;
-    if (vfs_is_system_path(path)) return FAT_ERR_PROTECTED;
-    int err = resolve(path, &mount, rest, &target);
+    int err = vfs_access(path, true);
+    if (err != FAT_OK) return err;
+    err = resolve(path, &mount, rest, &target);
     if (err != FAT_OK) return err;
     if (target != T_NODE_PATH) return FAT_ERR_READ_ONLY;
     if (mounts[mount].type != FS_FAT) return FAT_ERR_READ_ONLY;
@@ -483,8 +531,8 @@ struct vfs_file *vfs_open(const char *path, int flags, int *err_out) {
     if (err == FAT_OK && (flags & (VFS_WRITE | VFS_CREATE | VFS_TRUNCATE)) && mounts[mount].type != FS_FAT) {
         err = FAT_ERR_READ_ONLY;
     }
-    if (err == FAT_OK && (flags & (VFS_WRITE | VFS_CREATE | VFS_TRUNCATE | VFS_APPEND)) && vfs_is_system_path(path)) {
-        err = FAT_ERR_PROTECTED;
+    if (err == FAT_OK) {
+        err = vfs_access(path, (flags & (VFS_WRITE | VFS_CREATE | VFS_TRUNCATE | VFS_APPEND)) != 0);
     }
     if (err == FAT_OK && (f = kzalloc(sizeof(*f))) == NULL) err = FAT_ERR_FULL;
     if (err == FAT_OK) {

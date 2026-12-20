@@ -64,6 +64,7 @@ struct process *process_create(const char *name) {
         return NULL;
     }
     copy_name(p->name, name);
+    p->user = *users_current();
     uint32_t r[2];
     random_bytes(r, sizeof(r));
     p->aslr_stack = (uint64_t)(r[0] & 0xffff) * PAGE_SIZE;                /* hasta 256 MiB */

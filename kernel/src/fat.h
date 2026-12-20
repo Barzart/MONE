@@ -62,6 +62,7 @@ enum fat_error {
     FAT_ERR_INVALID = -10,
     FAT_ERR_READ_ONLY = -11,
     FAT_ERR_PROTECTED = -12, /* Carpeta del sistema: nadie la cambia mientras MONE funciona. */
+    FAT_ERR_DENIED = -13,    /* Es de otro usuario o solo para administradores. */
 };
 
 const char *fat_error_text(int err);

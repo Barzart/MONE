@@ -332,7 +332,7 @@ static const char *const environment[] = {
     "ALLUSERSPROFILE=C:\\ProgramData",
     "COMPUTERNAME=MONE",
     "HOMEDRIVE=C:",
-    "HOMEPATH=\\usuarios\\usuario",
+    "HOMEPATH=\\usuarios\\",
     "NUMBER_OF_PROCESSORS=1",
     "OS=Windows_NT",
     "PATH=C:\\windows\\system32;C:\\windows;C:\\programas",
@@ -343,8 +343,8 @@ static const char *const environment[] = {
     "SystemRoot=C:\\windows",
     "TEMP=C:\\temp",
     "TMP=C:\\temp",
-    "USERNAME=usuario",
-    "USERPROFILE=C:\\usuarios\\usuario",
+    "USERNAME=",
+    "USERPROFILE=C:\\usuarios\\",
     "windir=C:\\windows",
 };
 
@@ -421,8 +421,17 @@ static uint64_t build_params(struct process *p, const char *path, const uint64_t
         b.pos += o->env_bytes;
     } else {
         for (size_t i = 0; i < sizeof(environment) / sizeof(environment[0]); i++) {
+            /* Las del usuario terminan con su nombre. */
+            char line[128];
+            size_t n = 0;
+            for (const char *c = environment[i]; *c != '\0' && n + 1 < sizeof(line); c++) line[n++] = *c;
+            if (line[n - 1] == '=' || line[n - 1] == '\\') {
+                const char *who = p->user.name[0] != '\0' ? p->user.name : "usuario";
+                for (const char *c = who; *c != '\0' && n + 1 < sizeof(line); c++) line[n++] = *c;
+            }
+            line[n] = '\0';
             uint16_t tmp[128];
-            size_t len = ascii_to_utf16(environment[i], tmp, 128);
+            size_t len = ascii_to_utf16(line, tmp, 128);
             memcpy(b.buf + b.pos, tmp, (len + 1) * 2);
             b.pos += (len + 1) * 2;
         }

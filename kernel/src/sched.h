@@ -37,6 +37,7 @@ struct thread {
     int kill_code;                   /* Con qué código (si no termina el proceso entero). */
     volatile uint32_t suspend_count; /* > 0: se detiene antes de volver al programa. */
     void *fpu_alloc;
+    int fs_system;           /* > 0: el kernel usa sus archivos protegidos (users.c). */
     struct thread *next;     /* Lista de todos los hilos. */
 };
 

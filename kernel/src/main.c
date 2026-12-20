@@ -35,6 +35,7 @@
 #include "vfs.h"
 #include "vmm.h"
 #include "security.h"
+#include "users.h"
 
 /* Peticiones al cargador Limine. */
 __attribute__((used, section(".limine_requests")))
@@ -253,6 +254,7 @@ __attribute__((no_stack_protector)) void kmain(void) {
     } else {
         kprintf("Archivos: no hay ningun volumen FAT ni NTFS\n");
     }
+    users_init();
     kprintf("MONE: arranque completo\n");
 
     shell_run();

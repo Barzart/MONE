@@ -18,7 +18,9 @@
 #      otro que abre programas hijos (CreateProcess), y programas reales de
 #      consola: cmd.exe de Wine y 7-Zip (comprimir y extraer),
 #   6b. seguridad (etapa 7b): ningún programa ni la consola puede cambiar
-#      /sistema, y las direcciones cambian en cada ejecución (ASLR),
+#      /sistema, y las direcciones cambian en cada ejecución (ASLR); se crea
+#      el primer usuario, otro usuario normal no puede tocar lo ajeno y una
+#      contraseña equivocada no entra,
 #   7. el escritorio: se abre, se arrastra una ventana con el mouse, un clic
 #      trae la consola al frente, un programa de Windows abre su ventana
 #      (se escribe en ella y se aprietan sus botones), otro con menú,
@@ -158,7 +160,7 @@ probar() {
     if [ -n "${NTFS:-}" ]; then
         set -- "$@" -drive "file=$NTFS,format=raw,if=none,id=ntfs,snapshot=on" -device ide-hd,drive=ntfs,bus=ide.1
     fi
-    timeout "$((TIMEOUT * 6))" qemu-system-x86_64 -M q35 -boot d -cdrom "$ISO" \
+    timeout "$((TIMEOUT * 9))" qemu-system-x86_64 -M q35 -boot d -cdrom "$ISO" \
         -display none -serial "file:$log" -monitor "unix:$sock,server,nowait" \
         -no-reboot "$@" 2>/dev/null &
     pid=$!
@@ -166,6 +168,17 @@ probar() {
     resultado="OK"
     if ! esperar "$log" "MONE: arranque completo"; then
         resultado="FALLO (no completo el arranque)"
+    fi
+    # Etapa 7b: la primera vez se crea el usuario administrador; sin disco
+    # se entra como invitado.
+    if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
+        esperar "$log" "Crea tu usuario" || resultado="FALLO (no pidio crear el primer usuario)"
+        teclear "$sock" "arturo"
+        teclear "$sock" "Camaron26"
+        teclear "$sock" "Camaron26"
+        esperar "$log" "Sesion iniciada: arturo (administrador)" || resultado="FALLO (no creo el primer usuario)"
+    elif [ "$resultado" = "OK" ]; then
+        esperar "$log" "sesion de invitado" || resultado="FALLO (sin disco no entro como invitado)"
     fi
     if [ "$resultado" = "OK" ]; then
         teclear "$sock" "eco año café a@b"
@@ -247,6 +260,38 @@ probar() {
         esperar "$log" "protegido contra cambios" || resultado="FALLO (la consola pudo escribir en /sistema)"
         teclear "$sock" "seguridad"
         esperar "$log" "/sistema protegido contra cambios" || resultado="FALLO (comando seguridad)"
+    fi
+    if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
+        # Usuarios: arturo crea a "ana" (normal); ana no puede leer la lista
+        # de usuarios, ni entrar en la carpeta de arturo, ni instalar en
+        # /programas; sí puede usar su carpeta. Una contraseña equivocada no
+        # entra. Al final vuelve arturo.
+        teclear "$sock" "usuario-nuevo ana"
+        teclear "$sock" "Gamba2026"
+        teclear "$sock" "Gamba2026"
+        esperar "$log" "Usuario ana creado" || resultado="FALLO (no creo un usuario)"
+        teclear "$sock" "salir"
+        esperar "$log" "Sesion de arturo cerrada" || resultado="FALLO (no cerro la sesion)"
+        teclear "$sock" "ana"
+        teclear "$sock" "equivocada"
+        esperar "$log" "Usuario o contrasena incorrectos" || resultado="FALLO (entro con una contrasena equivocada)"
+        teclear "$sock" "ana"
+        teclear "$sock" "Gamba2026"
+        esperar "$log" "Sesion iniciada: ana." || resultado="FALLO (ana no pudo entrar)"
+        teclear "$sock" "leer /configuracion/usuarios.txt"
+        teclear "$sock" "escribir /usuarios/arturo/espia.txt hola"
+        teclear "$sock" "escribir /programas/virus.exe hola"
+        esperar_n "$log" "no tienes permiso" 3 || resultado="FALLO (ana toco algo que no es suyo)"
+        teclear "$sock" "escribir /usuarios/ana/mia.txt mi nota"
+        teclear "$sock" "leer /usuarios/ana/mia.txt"
+        esperar "$log" "mi nota" || resultado="FALLO (ana no pudo usar su carpeta)"
+        teclear "$sock" "esperar cmd.exe /c type C:\\configuracion\\usuarios.txt"
+        esperar "$log" "(cmd) termino con codigo" || resultado="FALLO (cmd.exe como ana)"
+        if grep -aq ":admin:" "$log"; then resultado="FALLO (un programa leyo la lista de usuarios)"; fi
+        teclear "$sock" "salir"
+        teclear "$sock" "arturo"
+        teclear "$sock" "Camaron26"
+        esperar_n "$log" "Sesion iniciada: arturo (administrador)" 2 || resultado="FALLO (arturo no pudo volver)"
     fi
     if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
         teclear "$sock" "esperar cmd.exe /c ver"
