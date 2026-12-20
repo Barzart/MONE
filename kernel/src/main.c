@@ -16,11 +16,13 @@
 #include "block.h"
 #include "apic.h"
 #include "console.h"
+#include "desktop.h"
 #include "cpu.h"
 #include "gdt.h"
 #include "heap.h"
 #include "interrupts.h"
 #include "keyboard.h"
+#include "mouse.h"
 #include "pci.h"
 #include "pmm.h"
 #include "random.h"
@@ -152,6 +154,7 @@ void kmain(void) {
     if (framebuffer_request.response != NULL
      && framebuffer_request.response->framebuffer_count > 0) {
         console_init_framebuffer(framebuffer_request.response->framebuffers[0]);
+        desktop_set_framebuffer(framebuffer_request.response->framebuffers[0]);
     }
 
     kprintf("Hola, MONE\n");
@@ -207,6 +210,7 @@ void kmain(void) {
     syscall_init();
     timer_init();
     keyboard_init();
+    mouse_init();
     random_init();
     cpu_enable_interrupts();
 

@@ -8,6 +8,7 @@
 #include "keyboard.h"
 #include "pci.h"
 #include "pmm.h"
+#include "desktop.h"
 #include "nt.h"
 #include "pe.h"
 #include "process.h"
@@ -120,6 +121,8 @@ static void cmd_help(void) {
             "  tiempo              tiempo desde el arranque\n"
             "  rastreo             muestra (o deja de mostrar) las llamadas\n"
             "                      de los programas de Windows\n"
+            "  escritorio          abre el escritorio con ventanas y mouse\n"
+            "  texto               vuelve del escritorio a la pantalla de texto\n"
             "  limpiar             borra la pantalla\n");
 }
 
@@ -569,6 +572,17 @@ static void execute(char *line) {
         cmd_disks();
     } else if (str_eq(line, "pci")) {
         cmd_pci();
+    } else if (str_eq(line, "escritorio")) {
+        if (desktop_start()) {
+            kprintf("Escritorio abierto. Escribe 'texto' para volver a la pantalla de texto.\n");
+        }
+    } else if (str_eq(line, "texto")) {
+        if (desktop_active()) {
+            desktop_stop();
+            kprintf("De vuelta en la pantalla de texto.\n");
+        } else {
+            kprintf("Ya estas en la pantalla de texto.\n");
+        }
     } else if (str_eq(line, "limpiar")) {
         kprintf("\x1b[2J\x1b[H");
     } else {

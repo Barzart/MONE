@@ -75,7 +75,17 @@ The full plan (architecture, stages, tools, license and comparison with ReactOS 
   - The `ejecutar` and `esperar` commands pass arguments to Windows programs and also look for `.exe` files in `/sistema/`.
   - Fixes: 32-bit console lengths arrived with garbage (extra memory was printed on screen), Windows wildcards in file names (`7za.*`), changing a file's size, and line reading with completion.
 
-Next in the plan: MONE 0.1 on USB, then windows (graphics and mouse).
+- **Stage 7, part 1: desktop, windows and mouse.**
+  - PS/2 mouse driver with wheel support (USB mice also work when the PC presents them as PS/2). No click is lost even when the screen is slow to draw.
+  - MONE's own in-memory drawing: colors, transparency, gradients, rounded corners, shadows and text with accents.
+  - The `escritorio` command opens the desktop in the style of the approved design: a top bar pinned to the edge (logo, current desktop, ES/EN language and clock) and a dock at the bottom with the M button and one icon per window. `texto` goes back to the text screen.
+  - Windows can be dragged with the mouse, brought to the front with a click and hidden with the red and yellow buttons. The dock shows them again.
+  - The MONE console lives in a window: commands, `cmd.exe` and 7-Zip work there. The keyboard only types into it when it is in front.
+  - "Acerca de MONE" (screen, memory, processors) and "Bienvenida" (welcome) windows.
+  - The automatic test opens the desktop, drags a window with the mouse, brings the console to the front with a click and returns to text mode.
+  - For now the clock shows the PC's time (UTC) and the green button does not enlarge the window yet.
+
+Next in the plan: more windows (Windows programs with windows) and, at the end, MONE 0.1 on USB.
 
 ## Build and test
 
