@@ -22,7 +22,8 @@
 #      (se escribe en ella y se aprietan sus botones), otro con menú,
 #      cuadro de diálogo e imágenes cambia de tamaño, se agranda y se
 #      cierra, el Bloc de notas de Wine escribe, copia, pega y guarda un
-#      archivo, y se vuelve a la pantalla de texto.
+#      archivo, el Administrador de archivos de 7-Zip abre un .7z y lo
+#      extrae con su cuadro "Copiar", y se vuelve a la pantalla de texto.
 # Uso: scripts/test-boot.sh <ruta-iso> <ruta-ovmf>
 set -u
 
@@ -368,6 +369,31 @@ probar() {
                     resultado="FALLO (el Bloc de notas no abrio su ventana en español)"
                 fi
             fi
+            if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
+                # El Administrador de archivos de 7-Zip abre ejemplo.7z,
+                # selecciona todo (Ctrl+A), lo copia afuera (F5 y Enter en
+                # el cuadro "Copiar") y se cierra con el botón rojo. El
+                # plan extraído se revisa después con su CRC32.
+                teclear "$sock" 'esperar /programas/7-Zip/7zFM.exe C:\documentos\ejemplo.7z'
+                if esperar "$log" "\[escritorio\] titulo: C:.documentos.ejemplo.7z"; then
+                    cli=$(grep -a -o "ventana nueva: 7-Zip | cliente [0-9]*,[0-9]*" "$log" | head -1 | sed 's/.*cliente //')
+                    cx=${cli%,*}; cy=${cli#*,}
+                    sleep 2
+                    monitor "$sock" "sendkey ctrl-a" "sendkey f5"
+                    if esperar "$log" "\[escritorio\] ventana nueva: Copy"; then
+                        sleep 1
+                        monitor "$sock" "sendkey ret"
+                        esperar "$log" "\[escritorio\] ventana cerrada: 100% Copiando" || resultado="FALLO (7-Zip no extrajo con el cuadro Copiar)"
+                    else
+                        resultado="FALLO (F5 no abrio el cuadro Copiar de 7-Zip)"
+                    fi
+                    sleep 1
+                    monitor "$sock" "mouse_move -2000 -2000" "mouse_move -2000 -2000" "mouse_move $((cx + 17)) $((cy - 14))" "mouse_button 1" "mouse_button 0"
+                    esperar "$log" "(7zFM) termino con codigo 0" || resultado="FALLO (el Administrador de archivos de 7-Zip no se cerro bien)"
+                else
+                    resultado="FALLO (el Administrador de archivos de 7-Zip no abrio ejemplo.7z)"
+                fi
+            fi
             teclear "$sock" "texto"
             esperar "$log" "De vuelta en la pantalla de texto" || resultado="FALLO (no volvio a la pantalla de texto)"
         else
@@ -378,6 +404,8 @@ probar() {
     if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
         teclear "$sock" "suma /documentos/nota.txt"
         esperar "$log" "CRC32 $SUMA_NOTA" || resultado="FALLO (lo que guardo el Bloc de notas no es lo esperado)"
+        teclear "$sock" "suma /documentos/ejemplo/plan.md"
+        esperar_n "$log" "CRC32 $SUMA_PLAN" 3 || resultado="FALLO (7-Zip extrajo mal el plan de ejemplo.7z)"
     fi
 
     kill "$pid" 2>/dev/null

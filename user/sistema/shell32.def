@@ -11,3 +11,13 @@ EXPORTS
     DragQueryPoint
     ShellAboutA
     ShellAboutW
+    SHGetFileInfoA
+    ExtractIconExW
+    SHChangeNotify
+    SHGetSpecialFolderPathW
+    SHGetSpecialFolderPathA
+    SHGetSpecialFolderLocation
+    SHGetPathFromIDListW
+    SHGetDesktopFolder
+    SHBrowseForFolderW
+    ILFree @155

@@ -3,6 +3,7 @@
  * recursos (aceleradores), la pantalla (un solo monitor), la posición
  * guardada de las ventanas y los mensajes registrados. */
 #define WINUSERAPI
+#include <stddef.h>
 #include <windows.h>
 #include "user32_int.h"
 
@@ -156,6 +157,8 @@ BOOL WINAPI GetWindowPlacement(HWND h, WINDOWPLACEMENT *wp) {
     if (w == NULL || wp == NULL) return FALSE;
     RECT r;
     GetWindowRect(h, &r);
+    /* Una hija se cuenta desde el área de adentro de su madre. */
+    if (GetWindowLongW(h, GWL_STYLE) & WS_CHILD) MapWindowPoints(NULL, GetParent(h), (POINT *)&r, 2);
     wp->length = sizeof(*wp);
     wp->flags = 0;
     wp->showCmd = IsWindowVisible(h) ? SW_SHOWNORMAL : SW_HIDE;
@@ -219,3 +222,171 @@ BOOL WINAPI SetDoubleClickTime(UINT ms) {
     double_click_ms = ms == 0 ? 500 : ms > 5000 ? 5000 : ms;
     return TRUE;
 }
+
+/* ---- Ajustes del sistema (SystemParametersInfo) ---- */
+
+static void default_logfont(LOGFONTW *lf, BOOL bold) {
+    ZeroMemory(lf, sizeof(*lf));
+    lf->lfHeight = -12;
+    lf->lfWeight = bold ? FW_BOLD : FW_NORMAL;
+    lf->lfCharSet = DEFAULT_CHARSET;
+    lf->lfQuality = DEFAULT_QUALITY;
+    lstrcpyW(lf->lfFaceName, L"MONE Letra");
+}
+
+BOOL WINAPI SystemParametersInfoW(UINT action, UINT uparam, PVOID p, UINT winini) {
+    (void)winini;
+    switch (action) {
+    case SPI_GETWORKAREA: {
+        if (p == NULL) return FALSE;
+        MONITORINFO mi;
+        ZeroMemory(&mi, sizeof(mi));
+        mi.cbSize = sizeof(mi);
+        if (!GetMonitorInfoW(MonitorFromPoint((POINT){ 0, 0 }, 0), &mi)) return FALSE;
+        *(RECT *)p = mi.rcWork;
+        return TRUE;
+    }
+    case SPI_GETNONCLIENTMETRICS: {
+        NONCLIENTMETRICSW *m = p;
+        if (m == NULL || m->cbSize < offsetof(NONCLIENTMETRICSW, lfMessageFont) + sizeof(LOGFONTW)) return FALSE;
+        UINT size = m->cbSize;
+        ZeroMemory(m, size);
+        m->cbSize = size;
+        m->iBorderWidth = 1;
+        m->iScrollWidth = m->iScrollHeight = GetSystemMetrics(SM_CXVSCROLL);
+        m->iCaptionWidth = m->iCaptionHeight = GetSystemMetrics(SM_CYCAPTION);
+        m->iSmCaptionWidth = m->iSmCaptionHeight = GetSystemMetrics(SM_CYCAPTION);
+        m->iMenuWidth = m->iMenuHeight = MENU_BAR_H;
+        default_logfont(&m->lfCaptionFont, TRUE);
+        default_logfont(&m->lfSmCaptionFont, TRUE);
+        default_logfont(&m->lfMenuFont, FALSE);
+        default_logfont(&m->lfStatusFont, FALSE);
+        default_logfont(&m->lfMessageFont, FALSE);
+        return TRUE;
+    }
+    case SPI_GETICONTITLELOGFONT:
+        if (p == NULL) return FALSE;
+        default_logfont(p, FALSE);
+        return TRUE;
+    case SPI_GETWHEELSCROLLLINES:
+        if (p == NULL) return FALSE;
+        *(UINT *)p = 3;
+        return TRUE;
+    case SPI_GETKEYBOARDCUES: case SPI_GETFLATMENU: case SPI_GETDROPSHADOW: case SPI_GETHOTTRACKING:
+    case SPI_GETLISTBOXSMOOTHSCROLLING: case SPI_GETGRADIENTCAPTIONS: case SPI_GETMENUANIMATION:
+    case SPI_GETCOMBOBOXANIMATION: case SPI_GETTOOLTIPANIMATION: case SPI_GETSCREENREADER:
+        if (p == NULL) return FALSE;
+        *(BOOL *)p = FALSE;
+        return TRUE;
+    case SPI_GETFONTSMOOTHING:
+        if (p == NULL) return FALSE;
+        *(BOOL *)p = TRUE;
+        return TRUE;
+    case SPI_GETBEEP:
+        if (p == NULL) return FALSE;
+        *(BOOL *)p = FALSE;
+        return TRUE;
+    case SPI_GETDRAGFULLWINDOWS:
+        if (p == NULL) return FALSE;
+        *(BOOL *)p = TRUE;
+        return TRUE;
+    case SPI_GETMOUSEHOVERWIDTH: case SPI_GETMOUSEHOVERHEIGHT:
+        if (p == NULL) return FALSE;
+        *(UINT *)p = 4;
+        return TRUE;
+    case SPI_GETMOUSEHOVERTIME: case SPI_GETMENUSHOWDELAY:
+        if (p == NULL) return FALSE;
+        *(UINT *)p = 400;
+        return TRUE;
+    case SPI_GETFOCUSBORDERWIDTH: case SPI_GETFOCUSBORDERHEIGHT:
+        if (p == NULL) return FALSE;
+        *(UINT *)p = 1;
+        return TRUE;
+    case SPI_GETHIGHCONTRAST: {
+        HIGHCONTRASTW *hc = p;
+        if (hc == NULL) return FALSE;
+        hc->dwFlags = 0;
+        hc->lpszDefaultScheme = NULL;
+        return TRUE;
+    }
+    case SPI_SETWORKAREA: case SPI_SETDESKWALLPAPER:
+        (void)uparam;
+        return FALSE;
+    default:
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+}
+
+BOOL WINAPI SystemParametersInfoA(UINT action, UINT uparam, PVOID p, UINT winini) {
+    if (action == SPI_GETNONCLIENTMETRICS || action == SPI_GETICONTITLELOGFONT) {
+        /* Las letras van en LOGFONTA: se piden en W y se pasan. */
+        if (p == NULL) return FALSE;
+        if (action == SPI_GETICONTITLELOGFONT) {
+            LOGFONTW w;
+            if (!SystemParametersInfoW(action, uparam, &w, winini)) return FALSE;
+            LOGFONTA *a = p;
+            CopyMemory(a, &w, offsetof(LOGFONTA, lfFaceName));
+            WideCharToMultiByte(CP_ACP, 0, w.lfFaceName, -1, a->lfFaceName, LF_FACESIZE, NULL, NULL);
+            return TRUE;
+        }
+        NONCLIENTMETRICSA *a = p;
+        NONCLIENTMETRICSW w;
+        ZeroMemory(&w, sizeof(w));
+        w.cbSize = sizeof(w);
+        if (!SystemParametersInfoW(action, uparam, &w, winini)) return FALSE;
+        UINT size = a->cbSize;
+        ZeroMemory(a, size);
+        a->cbSize = size;
+        a->iBorderWidth = w.iBorderWidth;
+        a->iScrollWidth = w.iScrollWidth; a->iScrollHeight = w.iScrollHeight;
+        a->iCaptionWidth = w.iCaptionWidth; a->iCaptionHeight = w.iCaptionHeight;
+        a->iSmCaptionWidth = w.iSmCaptionWidth; a->iSmCaptionHeight = w.iSmCaptionHeight;
+        a->iMenuWidth = w.iMenuWidth; a->iMenuHeight = w.iMenuHeight;
+        LOGFONTA *dst[] = { &a->lfCaptionFont, &a->lfSmCaptionFont, &a->lfMenuFont, &a->lfStatusFont, &a->lfMessageFont };
+        LOGFONTW *src[] = { &w.lfCaptionFont, &w.lfSmCaptionFont, &w.lfMenuFont, &w.lfStatusFont, &w.lfMessageFont };
+        for (int i = 0; i < 5; i++) {
+            CopyMemory(dst[i], src[i], offsetof(LOGFONTA, lfFaceName));
+            WideCharToMultiByte(CP_ACP, 0, src[i]->lfFaceName, -1, dst[i]->lfFaceName, LF_FACESIZE, NULL, NULL);
+        }
+        return TRUE;
+    }
+    return SystemParametersInfoW(action, uparam, p, winini);
+}
+
+/* ---- Teclas: código virtual <-> código de exploración (teclado PC) ---- */
+
+static const BYTE vk_scan[][2] = {
+    { VK_ESCAPE, 0x01 }, { '1', 0x02 }, { '2', 0x03 }, { '3', 0x04 }, { '4', 0x05 }, { '5', 0x06 },
+    { '6', 0x07 }, { '7', 0x08 }, { '8', 0x09 }, { '9', 0x0a }, { '0', 0x0b }, { VK_BACK, 0x0e },
+    { VK_TAB, 0x0f }, { 'Q', 0x10 }, { 'W', 0x11 }, { 'E', 0x12 }, { 'R', 0x13 }, { 'T', 0x14 },
+    { 'Y', 0x15 }, { 'U', 0x16 }, { 'I', 0x17 }, { 'O', 0x18 }, { 'P', 0x19 }, { VK_RETURN, 0x1c },
+    { VK_CONTROL, 0x1d }, { 'A', 0x1e }, { 'S', 0x1f }, { 'D', 0x20 }, { 'F', 0x21 }, { 'G', 0x22 },
+    { 'H', 0x23 }, { 'J', 0x24 }, { 'K', 0x25 }, { 'L', 0x26 }, { VK_SHIFT, 0x2a }, { 'Z', 0x2c },
+    { 'X', 0x2d }, { 'C', 0x2e }, { 'V', 0x2f }, { 'B', 0x30 }, { 'N', 0x31 }, { 'M', 0x32 },
+    { VK_MULTIPLY, 0x37 }, { VK_MENU, 0x38 }, { VK_SPACE, 0x39 }, { VK_CAPITAL, 0x3a },
+    { VK_F1, 0x3b }, { VK_F2, 0x3c }, { VK_F3, 0x3d }, { VK_F4, 0x3e }, { VK_F5, 0x3f }, { VK_F6, 0x40 },
+    { VK_F7, 0x41 }, { VK_F8, 0x42 }, { VK_F9, 0x43 }, { VK_F10, 0x44 }, { VK_F11, 0x57 }, { VK_F12, 0x58 },
+    { VK_HOME, 0x47 }, { VK_UP, 0x48 }, { VK_PRIOR, 0x49 }, { VK_LEFT, 0x4b }, { VK_RIGHT, 0x4d },
+    { VK_END, 0x4f }, { VK_DOWN, 0x50 }, { VK_NEXT, 0x51 }, { VK_INSERT, 0x52 }, { VK_DELETE, 0x53 },
+};
+
+UINT WINAPI MapVirtualKeyW(UINT code, UINT type) {
+    int n = (int)(sizeof(vk_scan) / sizeof(vk_scan[0]));
+    switch (type) {
+    case MAPVK_VK_TO_VSC: case MAPVK_VK_TO_VSC_EX:
+        for (int i = 0; i < n; i++) if (vk_scan[i][0] == code) return vk_scan[i][1];
+        return 0;
+    case MAPVK_VSC_TO_VK: case MAPVK_VSC_TO_VK_EX:
+        for (int i = 0; i < n; i++) if (vk_scan[i][1] == code) return vk_scan[i][0];
+        return 0;
+    case MAPVK_VK_TO_CHAR:
+        if ((code >= '0' && code <= '9') || (code >= 'A' && code <= 'Z')) return code;
+        if (code == VK_SPACE) return ' ';
+        return 0;
+    default:
+        return 0;
+    }
+}
+
+UINT WINAPI MapVirtualKeyA(UINT code, UINT type) { return MapVirtualKeyW(code, type); }

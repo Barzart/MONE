@@ -61,6 +61,7 @@ struct dlg {
 static LRESULT CALLBACK dialog_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp);
 static LRESULT CALLBACK listbox_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp);
 static LRESULT CALLBACK combo_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp);
+#define COMBO_EDIT_ID 1001
 
 void dialogs_init(void) {
     WNDCLASSEXW wc = { sizeof(wc), 0, dialog_proc, 0, DLGWINDOWEXTRA, NULL, NULL, NULL, (HBRUSH)(COLOR_BTNFACE + 1),
@@ -597,17 +598,52 @@ static LRESULT CALLBACK combo_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     if (l == NULL) return DefWindowProcW(h, msg, wp, lp);
     BOOL handled;
     int old = l->sel;
+    /* CBS_DROPDOWN: la casilla tiene un Edit hijo donde se escribe. */
+    HWND edit = (w->style & 3) == CBS_DROPDOWN ? GetDlgItem(h, COMBO_EDIT_ID) : NULL;
     LRESULT r = list_common(w, l, msg, wp, lp, TRUE, &handled);
     if (handled) {
-        if (l->sel != old) InvalidateRect(h, NULL, TRUE);
+        if (l->sel != old) {
+            InvalidateRect(h, NULL, TRUE);
+            if (edit != NULL && l->sel >= 0) SetWindowTextW(edit, l->text[l->sel]);
+        }
         return r;
     }
     switch (msg) {
     case WM_CREATE: {
         /* En la plantilla, el alto incluye la lista desplegada: aquí se ve una línea. */
         if (w->rect.bottom - w->rect.top > 24) w->rect.bottom = w->rect.top + 24;
+        if ((w->style & 3) == CBS_DROPDOWN) {
+            int cw = w->rect.right - w->rect.left, ch = w->rect.bottom - w->rect.top;
+            CreateWindowExW(0, L"Edit", L"", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 0, 0, max(cw - 20, 10), ch,
+                            h, (HMENU)(UINT_PTR)COMBO_EDIT_ID, NULL, NULL);
+        }
         return 0;
     }
+    case WM_SIZE:
+        if (edit != NULL) MoveWindow(edit, 0, 0, max((int)LOWORD(lp) - 20, 10), HIWORD(lp), TRUE);
+        return 0;
+    case WM_SETFOCUS:
+        if (edit != NULL) SetFocus(edit);
+        return 0;
+    case WM_COMMAND:
+        if (edit != NULL && (HWND)lp == edit) {
+            if (HIWORD(wp) == EN_CHANGE) notify(w, CBN_EDITCHANGE);
+            else if (HIWORD(wp) == EN_SETFOCUS) notify(w, CBN_SETFOCUS);
+            else if (HIWORD(wp) == EN_KILLFOCUS) notify(w, CBN_KILLFOCUS);
+        }
+        return 0;
+    case WM_SETTEXT:
+        if (edit != NULL) return SetWindowTextW(edit, (LPCWSTR)lp);
+        break;
+    case CB_GETEDITSEL:
+        return edit != NULL ? SendMessageW(edit, EM_GETSEL, wp, lp) : CB_ERR;
+    case CB_SETEDITSEL:
+        if (edit == NULL) return CB_ERR;
+        SendMessageW(edit, EM_SETSEL, (short)LOWORD(lp), (short)HIWORD(lp));
+        return TRUE;
+    case CB_LIMITTEXT:
+        if (edit != NULL) SendMessageW(edit, EM_LIMITTEXT, wp, 0);
+        return TRUE;
     case WM_PAINT: {
         PAINTSTRUCT ps;
         HDC dc = BeginPaint(h, &ps);
@@ -618,7 +654,7 @@ static LRESULT CALLBACK combo_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
         int ty = (rc.bottom - 16) / 2;
-        if (l->sel >= 0) {
+        if (l->sel >= 0 && edit == NULL) {
             int k = wlen(l->text[l->sel]); /* Lo que cabe antes de la flecha. */
             while (k > 0 && MoneTextWidth(NULL, l->text[l->sel], k) > rc.right - 30) k--;
             TextOutW(dc, 5, ty, l->text[l->sel], k);
@@ -641,18 +677,21 @@ static LRESULT CALLBACK combo_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         DestroyMenu(m);
         if (W(h) == NULL) return 0;
         notify(w, CBN_CLOSEUP);
-        if (pick > 0 && pick - 1 != l->sel) {
+        if (pick > 0 && (pick - 1 != l->sel || edit != NULL)) {
             l->sel = pick - 1;
             InvalidateRect(h, NULL, TRUE);
+            if (edit != NULL) SetWindowTextW(edit, l->text[l->sel]);
             notify(w, CBN_SELCHANGE);
         }
         return 0;
     }
     case WM_GETTEXT:
         if (wp == 0 || lp == 0) return 0;
+        if (edit != NULL) return GetWindowTextW(edit, (LPWSTR)lp, (int)wp);
         lstrcpynW((LPWSTR)lp, l->sel >= 0 ? l->text[l->sel] : L"", (int)wp);
         return wlen((LPWSTR)lp);
     case WM_GETTEXTLENGTH:
+        if (edit != NULL) return GetWindowTextLengthW(edit);
         return l->sel >= 0 ? wlen(l->text[l->sel]) : 0;
     case WM_NCDESTROY: list_free(w); return 0;
     }

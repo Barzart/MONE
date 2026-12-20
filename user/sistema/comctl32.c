@@ -1,15 +1,16 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
-/* comctl32.dll de MONE: los "controles comunes". Por ahora la barra de
- * estado y la subclasificación de ventanas (SetWindowSubclass), que usa el
- * Bloc de notas. Los demás controles (listas con columnas, barras de
- * herramientas...) vendrán después. */
-#define _COMCTL32_
-#include <windows.h>
-#include <commctrl.h>
-#include "gdi_mone.h"
+/* comctl32.dll de MONE: los "controles comunes". Aquí están la barra de
+ * estado, la subclasificación de ventanas (SetWindowSubclass) y lo que
+ * comparten los demás controles; la lista con columnas está en lista.c,
+ * las barras de herramientas, la rebar y la ComboBoxEx en barras.c, y las
+ * listas de imágenes en imagenes.c. */
+#include "comctl32_int.h"
+#include <prsht.h>
+#include <shlwapi.h>
 #include "minic.h"
 
-static HINSTANCE self;
+HINSTANCE comctl_self;
+#define self comctl_self
 
 static void register_classes(void);
 
@@ -18,6 +19,8 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved) {
     if (reason == DLL_PROCESS_ATTACH) {
         self = inst;
         register_classes();
+        listview_register();
+        bars_register();
     }
     return TRUE;
 }
@@ -26,6 +29,88 @@ void WINAPI InitCommonControls(void) {}
 
 BOOL WINAPI InitCommonControlsEx(const INITCOMMONCONTROLSEX *icc) {
     return icc != NULL && icc->dwSize == sizeof(*icc);
+}
+
+/* Versión 6.0, como la de Windows XP en adelante: los programas la miran
+ * para saber qué mensajes pueden usar. */
+HRESULT WINAPI DllGetVersion(DLLVERSIONINFO *info) {
+    if (info == NULL || info->cbSize < sizeof(DLLVERSIONINFO)) return E_INVALIDARG;
+    info->dwMajorVersion = 6;
+    info->dwMinorVersion = 0;
+    info->dwBuildNumber = 0;
+    info->dwPlatformID = DLLVER_PLATFORM_NT;
+    return S_OK;
+}
+
+/* Las hojas de propiedades (cuadros con pestañas) todavía no existen: se
+ * avisa y el programa sigue como si se hubiera cancelado. */
+INT_PTR WINAPI PropertySheetW(LPCPROPSHEETHEADERW h) {
+    HWND owner = h != NULL ? h->hwndParent : NULL;
+    MessageBoxW(owner, L"Este cuadro con pestañas todavía no está en MONE.", L"MONE", MB_OK | MB_ICONINFORMATION);
+    return 0;
+}
+
+INT_PTR WINAPI PropertySheetA(LPCPROPSHEETHEADERA h) { return PropertySheetW((LPCPROPSHEETHEADERW)h); }
+
+/* ---- Lo que comparten los controles ---- */
+
+void *cc_alloc(size_t n) { return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, n ? n : 1); }
+
+void *cc_realloc(void *p, size_t n) {
+    if (p == NULL) return cc_alloc(n);
+    return HeapReAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, p, n ? n : 1);
+}
+
+void cc_free(void *p) { if (p != NULL) HeapFree(GetProcessHeap(), 0, p); }
+
+WCHAR *cc_dup(LPCWSTR s) {
+    if (s == NULL || s == LPSTR_TEXTCALLBACKW) return NULL;
+    int n = lstrlenW(s);
+    WCHAR *d = cc_alloc(((size_t)n + 1) * sizeof(WCHAR));
+    if (d != NULL) CopyMemory(d, s, ((size_t)n + 1) * sizeof(WCHAR));
+    return d;
+}
+
+WCHAR *cc_dup_a(LPCSTR s) {
+    if (s == NULL || s == LPSTR_TEXTCALLBACKA) return NULL;
+    int n = MultiByteToWideChar(CP_ACP, 0, s, -1, NULL, 0);
+    WCHAR *d = cc_alloc((size_t)(n > 0 ? n : 1) * sizeof(WCHAR));
+    if (d != NULL && n > 0) MultiByteToWideChar(CP_ACP, 0, s, -1, d, n);
+    return d;
+}
+
+LRESULT cc_notify(HWND h, UINT code, NMHDR *nm) {
+    nm->hwndFrom = h;
+    nm->idFrom = (UINT_PTR)GetDlgCtrlID(h);
+    nm->code = code;
+    HWND parent = GetParent(h);
+    if (parent == NULL) return 0;
+    return SendMessageW(parent, WM_NOTIFY, nm->idFrom, (LPARAM)nm);
+}
+
+#define BRUSHES 64
+static struct { COLORREF c; HBRUSH b; } brushes[BRUSHES];
+
+HBRUSH cc_brush(COLORREF c) {
+    for (int i = 0; i < BRUSHES; i++) if (brushes[i].b != NULL && brushes[i].c == c) return brushes[i].b;
+    for (int i = 0; i < BRUSHES; i++) {
+        if (brushes[i].b == NULL) {
+            brushes[i].b = CreateSolidBrush(c);
+            brushes[i].c = c;
+            return brushes[i].b;
+        }
+    }
+    /* Lleno: se cambia el primero (raro: pocos colores en uso). */
+    DeleteObject(brushes[0].b);
+    brushes[0].b = CreateSolidBrush(c);
+    brushes[0].c = c;
+    return brushes[0].b;
+}
+
+void cc_fill(HDC dc, int l, int t, int r, int b, COLORREF c) {
+    if (r <= l || b <= t) return;
+    RECT rc = { l, t, r, b };
+    MoneFillRect(dc, &rc, cc_brush(c));
 }
 
 /* ---- Subclasificar: cadenas de procedimientos por ventana ---- */

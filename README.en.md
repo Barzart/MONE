@@ -125,6 +125,15 @@ The full plan (architecture, stages, tools, license and comparison with ReactOS 
   - A small fix to Wine's Notepad (`scripts/wine-parches/`): "Replace All" never stopped once the text was no longer found.
   - The automatic test opens Notepad, types, copies and pastes, saves with Ctrl+S in "Save As", closes it with the red button and checks the saved file.
 
+- **7-Zip's File Manager runs on MONE.**
+  - It is the first real windowed program from another vendor: `7zFM.exe` from 7-Zip 26.00 (downloaded from 7-zip.org with a pinned SHA-256, in `/programas/7-Zip/`), in Spanish with its language file.
+  - It shows drive C:, browses folders, opens `.7z` archives and extracts them with its "Copy" dialog. The disk ships `/documentos/ejemplo.7z` to try it.
+  - New pieces in `comctl32.dll`: the list with columns (`SysListView32`, with header, sorting, selection and keyboard), the toolbar, the rebar, the combo box with icons (`ComboBoxEx32`) and image lists (`ImageList_*`).
+  - `shell32.dll` provides file, folder and drive icons (`SHGetFileInfo`) and special folders; new minimal `ole32.dll`.
+  - `user32.dll`: extended menus (`MENUEX`), double click, right-click menus, `SystemParametersInfo`, `WindowFromPoint`, editable drop-down combo boxes and text cut with "..." when it does not fit.
+  - The kernel reports which drives exist (`NtQueryDirectoryObject`), so `GetLogicalDrives` finds C:.
+  - The automatic test opens `ejemplo.7z` in the file manager, extracts everything with F5, closes it with the red button and checks the extracted file.
+
 Next in the plan: more big Windows programs and, at the end, MONE 0.1 on USB.
 
 ## Build and test
@@ -173,4 +182,4 @@ The `build/mone.iso` image can also be written to a USB stick to try on a real P
 
 ## License
 
-MONE is free software under the **GPL-2.0-or-later** license (see [LICENSE](LICENSE)). User libraries added later will use **LGPL-2.1-or-later**, so any program can run on top of them. External dependencies have their own free licenses: Limine and limine-protocol (BSD-2-Clause and 0BSD), flanterm (BSD-2-Clause), Wine (**LGPL-2.1-or-later**) and 7-Zip (**LGPL-2.1-or-later**, with BSD-3-Clause and BSD-2-Clause parts; its license is copied to the disk as `/programas/7za-licencia.txt`). MONE's own DLLs in `user/sistema/` use **LGPL-2.1-or-later**. MONE Letra (`fonts/`, based on Red Hat's Liberation Sans and Liberation Serif) uses the **SIL Open Font License 1.1**; its license is copied to the disk as `/sistema/letra-licencia.txt`. For what MONE Letra lacks (the console, fixed-width fonts), the system uses flanterm's 8x16 font (BSD-2-Clause, Copyright (C) 2022-2026 Mintsuki and contributors). Wine's DLLs are built from their public source code (`scripts/build-wine.sh`) and copied to the disk unchanged (Notepad carries a small fix, in `scripts/wine-parches/`); anyone who distributes a MONE disk with them must also offer that source code, as the LGPL requires.
+MONE is free software under the **GPL-2.0-or-later** license (see [LICENSE](LICENSE)). User libraries added later will use **LGPL-2.1-or-later**, so any program can run on top of them. External dependencies have their own free licenses: Limine and limine-protocol (BSD-2-Clause and 0BSD), flanterm (BSD-2-Clause), Wine (**LGPL-2.1-or-later**) and 7-Zip (**LGPL-2.1-or-later**, with BSD-3-Clause and BSD-2-Clause parts; its license is copied to the disk as `/programas/7za-licencia.txt` and `/programas/7-Zip/License.txt`). MONE's own DLLs in `user/sistema/` use **LGPL-2.1-or-later**. MONE Letra (`fonts/`, based on Red Hat's Liberation Sans and Liberation Serif) uses the **SIL Open Font License 1.1**; its license is copied to the disk as `/sistema/letra-licencia.txt`. For what MONE Letra lacks (the console, fixed-width fonts), the system uses flanterm's 8x16 font (BSD-2-Clause, Copyright (C) 2022-2026 Mintsuki and contributors). Wine's DLLs are built from their public source code (`scripts/build-wine.sh`) and copied to the disk unchanged (Notepad carries a small fix, in `scripts/wine-parches/`); anyone who distributes a MONE disk with them must also offer that source code, as the LGPL requires.

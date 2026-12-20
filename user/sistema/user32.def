@@ -21,6 +21,8 @@ EXPORTS
     CheckMenuItem
     CheckMenuRadioItem
     CheckRadioButton
+    ChildWindowFromPoint
+    ChildWindowFromPointEx
     ClientToScreen
     CloseClipboard
     CopyAcceleratorTableW
@@ -68,6 +70,9 @@ EXPORTS
     GetAncestor
     GetAsyncKeyState
     GetCapture
+    GetClassInfoExW
+    GetClassInfoW
+    GetClassNameW
     GetClientRect
     GetClipboardData
     GetClipboardFormatNameW
@@ -92,6 +97,7 @@ EXPORTS
     GetMenu
     GetMenuItemCount
     GetMenuItemID
+    GetMenuItemInfoW
     GetMenuState
     GetMenuStringW
     GetMessageA
@@ -123,6 +129,8 @@ EXPORTS
     GetWindowTextLengthW
     GetWindowTextW
     InflateRect
+    InsertMenuItemA
+    InsertMenuItemW
     InsertMenuW
     IntersectRect
     InvalidateRect
@@ -135,12 +143,14 @@ EXPORTS
     IsDialogMessageA
     IsDialogMessageW
     IsDlgButtonChecked
+    IsIconic
     IsMenu
     IsProcessDPIAware
     IsRectEmpty
     IsWindow
     IsWindowEnabled
     IsWindowVisible
+    IsZoomed
     KillTimer
     LoadAcceleratorsA
     LoadAcceleratorsW
@@ -158,6 +168,8 @@ EXPORTS
     LoadStringA
     LoadStringW
     MapDialogRect
+    MapVirtualKeyA
+    MapVirtualKeyW
     MapWindowPoints
     MessageBeep
     MessageBoxA
@@ -206,6 +218,9 @@ EXPORTS
     SetFocus
     SetForegroundWindow
     SetMenu
+    SetMenuItemInfoA
+    SetMenuItemInfoW
+    SetParent
     SetProcessDPIAware
     SetPropW
     SetRect
@@ -220,6 +235,8 @@ EXPORTS
     SetWindowTextA
     SetWindowTextW
     ShowWindow
+    SystemParametersInfoA
+    SystemParametersInfoW
     TrackPopupMenu
     TrackPopupMenuEx
     TranslateAcceleratorA
@@ -233,6 +250,7 @@ EXPORTS
     WaitMessage
     WinHelpA
     WinHelpW
+    WindowFromPoint
     wsprintfA
     wsprintfW
     wvsprintfA

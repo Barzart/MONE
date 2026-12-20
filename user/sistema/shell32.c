@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
-/* shell32.dll mínima de MONE, con lo que usan los programas de consola como
- * cmd.exe: buscar el programa de un archivo, saber si un .exe es de consola
- * y borrar carpetas completas. Cuando MONE tenga escritorio se reemplaza por
- * la shell32.dll completa de Wine. */
+/* shell32.dll mínima de MONE: buscar el programa de un archivo, saber si un
+ * .exe es de consola, borrar carpetas completas (cmd.exe), los íconos del
+ * sistema y las carpetas especiales (administradores de archivos como el
+ * de 7-Zip). Se reemplazará por la shell32.dll completa de Wine cuando MONE
+ * tenga COM. */
 #define SHSTDAPI_(t) t WINAPI
 #define SHSTDAPI HRESULT WINAPI
 #define SHDOCAPI_(t) t WINAPI
@@ -10,6 +11,9 @@
 #define WINSHELLAPI
 #include <windows.h>
 #include <shellapi.h>
+#include <shlobj.h>
+#include <commctrl.h>
+#include "minic.h"
 
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved) {
     (void)inst; (void)reason; (void)reserved;
@@ -58,18 +62,297 @@ static DWORD exe_type(LPCWSTR path) {
     return result;
 }
 
+/* ---- Íconos del sistema ----
+ * Una lista de imágenes (de comctl32) con los íconos de MONE, dibujados con
+ * figuras simples: archivo, carpeta, programa, archivo comprimido, texto,
+ * unidad de disco e imagen. SHGetFileInfo con SHGFI_SYSICONINDEX da su
+ * número y la lista misma, como en Windows. */
+
+enum { ICON_FILE, ICON_FOLDER, ICON_EXE, ICON_ARCHIVE, ICON_TEXT, ICON_DRIVE, ICON_PICTURE, ICON_COUNT };
+
+static HIMAGELIST sys_small, sys_large;
+
+static void px_box(DWORD *p, int s, int l, int t, int r, int b, DWORD c) {
+    for (int y = t; y < b; y++) {
+        for (int x = l; x < r; x++) if (x >= 0 && y >= 0 && x < s && y < s) p[y * s + x] = c;
+    }
+}
+
+/* Contorno de un rectángulo de un punto. */
+static void px_frame(DWORD *p, int s, int l, int t, int r, int b, DWORD c) {
+    px_box(p, s, l, t, r, t + 1, c);
+    px_box(p, s, l, b - 1, r, b, c);
+    px_box(p, s, l, t, l + 1, b, c);
+    px_box(p, s, r - 1, t, r, b, c);
+}
+
+/* Hoja de papel con la esquina doblada; devuelve el ancho de la unidad. */
+static int paper(DWORD *p, int s) {
+    int u = s / 16;
+    px_box(p, s, 3 * u, 1 * u, 13 * u, 15 * u, 0xfffdfdfeu);
+    px_frame(p, s, 3 * u, 1 * u, 13 * u, 15 * u, 0xff8a94a3u);
+    px_box(p, s, 10 * u, 1 * u, 13 * u, 4 * u, 0x00000000u);
+    px_box(p, s, 10 * u, 1 * u, 10 * u + 1, 4 * u, 0xff8a94a3u);
+    px_box(p, s, 10 * u, 4 * u - 1, 13 * u, 4 * u, 0xff8a94a3u);
+    px_box(p, s, 10 * u + 1, 1 * u + 1, 13 * u - 1, 4 * u - 1, 0xffe3e7ecu);
+    return u;
+}
+
+static void draw_icon(DWORD *p, int s, int kind) {
+    for (int i = 0; i < s * s; i++) p[i] = 0;
+    int u = s / 16;
+    switch (kind) {
+    case ICON_FOLDER:
+        px_box(p, s, 1 * u, 3 * u, 7 * u, 5 * u, 0xffe2a93bu);
+        px_box(p, s, 1 * u, 4 * u, 15 * u, 14 * u, 0xffe9b949u);
+        px_box(p, s, 1 * u, 6 * u, 15 * u, 14 * u, 0xfff6cd5bu);
+        px_frame(p, s, 1 * u, 4 * u, 15 * u, 14 * u, 0xffc99227u);
+        break;
+    case ICON_EXE:
+        px_box(p, s, 1 * u, 3 * u, 15 * u, 13 * u, 0xfffdfdfeu);
+        px_box(p, s, 1 * u, 3 * u, 15 * u, 5 * u, 0xff2f6fdcu);
+        px_frame(p, s, 1 * u, 3 * u, 15 * u, 13 * u, 0xff2a5bb5u);
+        px_box(p, s, 3 * u, 7 * u, 8 * u, 8 * u, 0xff9aa4b2u);
+        px_box(p, s, 3 * u, 9 * u, 11 * u, 10 * u, 0xff9aa4b2u);
+        break;
+    case ICON_ARCHIVE:
+        paper(p, s);
+        px_box(p, s, 3 * u + 1, 6 * u, 13 * u - 1, 11 * u, 0xff7d5bd6u);
+        for (int y = 1 * u + 1; y < 15 * u - 1; y += 2 * (u > 0 ? u : 1)) px_box(p, s, 7 * u, y, 9 * u, y + u, 0xff5b6676u);
+        px_box(p, s, 7 * u, 7 * u, 9 * u, 10 * u, 0xffffd166u);
+        break;
+    case ICON_TEXT:
+        paper(p, s);
+        for (int k = 0; k < 4; k++) px_box(p, s, 5 * u, (6 + 2 * k) * u, (k == 3 ? 9 : 11) * u, (6 + 2 * k) * u + (u > 1 ? u / 2 + 1 : 1), 0xff9aa4b2u);
+        break;
+    case ICON_DRIVE:
+        px_box(p, s, 1 * u, 5 * u, 15 * u, 12 * u, 0xffd5dae1u);
+        px_frame(p, s, 1 * u, 5 * u, 15 * u, 12 * u, 0xff7a8493u);
+        px_box(p, s, 2 * u, 10 * u, 14 * u, 11 * u, 0xffb7bfca);
+        px_box(p, s, 12 * u, 7 * u, 13 * u + (u > 1 ? u : 1), 8 * u + (u > 1 ? u : 1), 0xff35c46au);
+        break;
+    case ICON_PICTURE:
+        paper(p, s);
+        px_box(p, s, 4 * u, 6 * u, 12 * u, 13 * u, 0xff8fc9f5u);
+        px_box(p, s, 4 * u, 10 * u, 12 * u, 13 * u, 0xff5cb85cu);
+        px_box(p, s, 9 * u, 7 * u, 11 * u, 9 * u, 0xffffd166u);
+        break;
+    default:
+        paper(p, s);
+        break;
+    }
+}
+
+static HIMAGELIST make_list(int size) {
+    HIMAGELIST il = ImageList_Create(size, size, ILC_COLOR32 | ILC_MASK, ICON_COUNT, 4);
+    if (il == NULL) return NULL;
+    BITMAPINFO bi;
+    ZeroMemory(&bi, sizeof(bi));
+    bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
+    bi.bmiHeader.biWidth = size * ICON_COUNT;
+    bi.bmiHeader.biHeight = -size;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    DWORD *bits = NULL;
+    HBITMAP bmp = CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, (void **)&bits, NULL, 0);
+    DWORD *one = HeapAlloc(GetProcessHeap(), 0, (SIZE_T)size * size * 4);
+    if (bmp != NULL && bits != NULL && one != NULL) {
+        for (int k = 0; k < ICON_COUNT; k++) {
+            draw_icon(one, size, k);
+            for (int y = 0; y < size; y++) {
+                for (int x = 0; x < size; x++) bits[(SIZE_T)y * size * ICON_COUNT + k * size + x] = one[y * size + x];
+            }
+        }
+        ImageList_Add(il, bmp, NULL);
+    }
+    if (one != NULL) HeapFree(GetProcessHeap(), 0, one);
+    if (bmp != NULL) DeleteObject(bmp);
+    return il;
+}
+
+static HIMAGELIST system_list(BOOL small) {
+    if (small) {
+        if (sys_small == NULL) sys_small = make_list(16);
+        return sys_small;
+    }
+    if (sys_large == NULL) sys_large = make_list(32);
+    return sys_large;
+}
+
+static int icon_for(LPCWSTR path, DWORD attrs) {
+    if (attrs & FILE_ATTRIBUTE_DIRECTORY) {
+        int n = lstrlenW(path);
+        /* "C:\" o "C:": una unidad. */
+        if ((n == 2 || n == 3) && path[1] == ':') return ICON_DRIVE;
+        return ICON_FOLDER;
+    }
+    static const LPCWSTR archives[] = { L".7z", L".zip", L".rar", L".tar", L".gz", L".tgz", L".bz2", L".xz", L".zst",
+                                        L".cab", L".iso", L".wim", L".lzma", L".arj", L".z", L".001" };
+    static const LPCWSTR texts[] = { L".txt", L".md", L".ini", L".log", L".csv", L".xml", L".json", L".c", L".h" };
+    static const LPCWSTR pictures[] = { L".bmp", L".png", L".jpg", L".jpeg", L".gif", L".ico", L".svg", L".webp" };
+    if (ends_with_ci(path, L".exe") || ends_with_ci(path, L".com") || ends_with_ci(path, L".elf")) return ICON_EXE;
+    for (unsigned i = 0; i < sizeof(archives) / sizeof(archives[0]); i++) if (ends_with_ci(path, archives[i])) return ICON_ARCHIVE;
+    for (unsigned i = 0; i < sizeof(texts) / sizeof(texts[0]); i++) if (ends_with_ci(path, texts[i])) return ICON_TEXT;
+    for (unsigned i = 0; i < sizeof(pictures) / sizeof(pictures[0]); i++) if (ends_with_ci(path, pictures[i])) return ICON_PICTURE;
+    return ICON_FILE;
+}
+
+static void type_name(LPCWSTR path, DWORD attrs, WCHAR *out) {
+    if (attrs & FILE_ATTRIBUTE_DIRECTORY) { lstrcpyW(out, L"Carpeta de archivos"); return; }
+    LPCWSTR dot = NULL;
+    for (LPCWSTR p = path; *p; p++) {
+        if (*p == '.') dot = p;
+        else if (*p == '\\' || *p == '/') dot = NULL;
+    }
+    if (dot == NULL || !dot[1] || lstrlenW(dot) > 16) { lstrcpyW(out, L"Archivo"); return; }
+    WCHAR ext[20];
+    lstrcpynW(ext, dot + 1, 20);
+    CharUpperW(ext);
+    wsprintfW(out, L"Archivo %s", ext);
+}
+
 DWORD_PTR WINAPI SHGetFileInfoW(LPCWSTR path, DWORD attrs, SHFILEINFOW *info, UINT size, UINT flags) {
-    (void)attrs;
-    if (info != NULL && size >= sizeof(*info)) ZeroMemory(info, sizeof(*info));
+    BOOL have = info != NULL && size >= sizeof(*info);
     if (path == NULL) return 0;
     if (flags & SHGFI_EXETYPE) return exe_type(path);
-    if (info != NULL && size >= sizeof(*info) && (flags & SHGFI_ATTRIBUTES)) {
+    if (flags & SHGFI_PIDL) return 0; /* Sin listas de identificadores de la shell todavía. */
+    if (!(flags & SHGFI_USEFILEATTRIBUTES)) {
         DWORD a = GetFileAttributesW(path);
-        if (a == INVALID_FILE_ATTRIBUTES) return 0;
-        info->dwAttributes = (a & FILE_ATTRIBUTE_DIRECTORY) ? 0x20000000 /* SFGAO_FOLDER */ : 0;
+        if (a == INVALID_FILE_ATTRIBUTES) {
+            if (path[0] != 0) return 0;
+            a = FILE_ATTRIBUTE_DIRECTORY;
+        }
+        attrs = a;
     }
+    if (have) {
+        if (flags & SHGFI_ATTRIBUTES) info->dwAttributes = (attrs & FILE_ATTRIBUTE_DIRECTORY) ? 0x20000000 /* SFGAO_FOLDER */ : 0;
+        if (flags & (SHGFI_SYSICONINDEX | SHGFI_ICON)) info->iIcon = icon_for(path, attrs);
+        if (flags & SHGFI_ICON) info->hIcon = LoadIconW(NULL, (LPCWSTR)IDI_APPLICATION);
+        if (flags & SHGFI_TYPENAME) type_name(path, attrs, info->szTypeName);
+        if (flags & SHGFI_DISPLAYNAME) {
+            LPCWSTR name = path;
+            for (LPCWSTR p = path; *p; p++) if ((*p == '\\' || *p == '/') && p[1]) name = p + 1;
+            lstrcpynW(info->szDisplayName, name, MAX_PATH);
+        }
+    }
+    if (flags & SHGFI_SYSICONINDEX) return (DWORD_PTR)system_list((flags & SHGFI_SMALLICON) != 0);
     return 1;
 }
+
+DWORD_PTR WINAPI SHGetFileInfoA(LPCSTR path, DWORD attrs, SHFILEINFOA *info, UINT size, UINT flags) {
+    WCHAR wpath[MAX_PATH];
+    if (path == NULL) return 0;
+    MultiByteToWideChar(CP_ACP, 0, path, -1, wpath, MAX_PATH);
+    wpath[MAX_PATH - 1] = 0;
+    SHFILEINFOW w;
+    ZeroMemory(&w, sizeof(w));
+    DWORD_PTR r = SHGetFileInfoW(wpath, attrs, &w, sizeof(w), flags);
+    if (info != NULL && size >= sizeof(*info)) {
+        info->hIcon = w.hIcon;
+        info->iIcon = w.iIcon;
+        info->dwAttributes = w.dwAttributes;
+        WideCharToMultiByte(CP_ACP, 0, w.szDisplayName, -1, info->szDisplayName, MAX_PATH, NULL, NULL);
+        WideCharToMultiByte(CP_ACP, 0, w.szTypeName, -1, info->szTypeName, 80, NULL, NULL);
+    }
+    return r;
+}
+
+UINT WINAPI ExtractIconExW(LPCWSTR file, int index, HICON *large, HICON *small, UINT n) {
+    (void)file; (void)index; (void)n;
+    if (large != NULL) *large = NULL;
+    if (small != NULL) *small = NULL;
+    return 0;
+}
+
+void WINAPI SHChangeNotify(LONG event, UINT flags, LPCVOID a, LPCVOID b) { (void)event; (void)flags; (void)a; (void)b; }
+
+/* ---- Carpetas especiales ----
+ * Una "lista de identificadores" (PIDL) de MONE guarda la ruta misma:
+ * [largo][ruta en UTF-16 con su 0] y un largo 0 al final. */
+
+static LPITEMIDLIST pidl_from_path(LPCWSTR path) {
+    int n = lstrlenW(path);
+    if (n > MAX_PATH) return NULL;
+    USHORT cb = (USHORT)(sizeof(USHORT) + ((SIZE_T)n + 1) * sizeof(WCHAR));
+    BYTE *p = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (SIZE_T)cb + sizeof(USHORT));
+    if (p == NULL) return NULL;
+    CopyMemory(p, &cb, sizeof(cb));
+    CopyMemory(p + sizeof(USHORT), path, ((SIZE_T)n + 1) * sizeof(WCHAR));
+    return (LPITEMIDLIST)p;
+}
+
+static BOOL special_path(int csidl, LPWSTR out) {
+    switch (csidl & 0xff) {
+    case CSIDL_DESKTOP: case CSIDL_DESKTOPDIRECTORY: case CSIDL_PERSONAL:
+    case CSIDL_COMMON_DOCUMENTS: case CSIDL_COMMON_DESKTOPDIRECTORY:
+        lstrcpyW(out, L"C:\\documentos");
+        return TRUE;
+    case CSIDL_WINDOWS: case CSIDL_SYSTEM: case CSIDL_SYSTEMX86:
+        lstrcpyW(out, L"C:\\sistema");
+        return TRUE;
+    case CSIDL_PROGRAM_FILES: case CSIDL_PROGRAM_FILESX86: case CSIDL_PROGRAMS: case CSIDL_COMMON_PROGRAMS:
+        lstrcpyW(out, L"C:\\programas");
+        return TRUE;
+    case CSIDL_APPDATA: case CSIDL_LOCAL_APPDATA: case CSIDL_COMMON_APPDATA:
+        lstrcpyW(out, L"C:\\sistema\\datos");
+        return TRUE;
+    case CSIDL_DRIVES:
+        lstrcpyW(out, L"C:\\");
+        return TRUE;
+    default:
+        return FALSE;
+    }
+}
+
+BOOL WINAPI SHGetSpecialFolderPathW(HWND h, LPWSTR out, int csidl, BOOL create) {
+    (void)h;
+    if (out == NULL || !special_path(csidl, out)) return FALSE;
+    if (create) CreateDirectoryW(out, NULL);
+    return TRUE;
+}
+
+BOOL WINAPI SHGetSpecialFolderPathA(HWND h, LPSTR out, int csidl, BOOL create) {
+    WCHAR w[MAX_PATH];
+    if (out == NULL || !SHGetSpecialFolderPathW(h, w, csidl, create)) return FALSE;
+    WideCharToMultiByte(CP_ACP, 0, w, -1, out, MAX_PATH, NULL, NULL);
+    return TRUE;
+}
+
+HRESULT WINAPI SHGetSpecialFolderLocation(HWND h, int csidl, LPITEMIDLIST *out) {
+    (void)h;
+    if (out == NULL) return E_INVALIDARG;
+    *out = NULL;
+    WCHAR path[MAX_PATH];
+    if (!special_path(csidl, path)) return E_INVALIDARG;
+    *out = pidl_from_path(path);
+    return *out != NULL ? S_OK : E_OUTOFMEMORY;
+}
+
+BOOL WINAPI SHGetPathFromIDListW(LPCITEMIDLIST pidl, LPWSTR out) {
+    if (pidl == NULL || out == NULL) return FALSE;
+    USHORT cb;
+    CopyMemory(&cb, pidl, sizeof(cb));
+    if (cb <= sizeof(USHORT) + sizeof(WCHAR) || cb > sizeof(USHORT) + (MAX_PATH + 1) * sizeof(WCHAR)) return FALSE;
+    lstrcpynW(out, (LPCWSTR)((const BYTE *)pidl + sizeof(USHORT)), MAX_PATH);
+    return TRUE;
+}
+
+/* La carpeta "Escritorio" como objeto COM todavía no existe. */
+HRESULT WINAPI SHGetDesktopFolder(IShellFolder **out) {
+    if (out == NULL) return E_INVALIDARG;
+    *out = NULL;
+    return E_NOTIMPL;
+}
+
+/* Elegir una carpeta: un cuadro sencillo donde se escribe la ruta. */
+LPITEMIDLIST WINAPI SHBrowseForFolderW(LPBROWSEINFOW bi) {
+    if (bi == NULL) return NULL;
+    MessageBoxW(bi->hwndOwner, L"Elegir carpeta todavía no está en MONE: escribe la ruta en el cuadro.",
+                bi->lpszTitle != NULL ? bi->lpszTitle : L"Carpeta", MB_OK | MB_ICONINFORMATION);
+    return NULL;
+}
+
+void WINAPI ILFree(LPITEMIDLIST pidl) { if (pidl != NULL) HeapFree(GetProcessHeap(), 0, pidl); }
 
 /* Abrir documentos necesita asociaciones de archivos, que aún no hay. */
 BOOL WINAPI ShellExecuteExW(SHELLEXECUTEINFOW *sei) {

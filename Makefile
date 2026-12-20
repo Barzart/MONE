@@ -43,9 +43,9 @@ WINE_DIR := $(BUILD)/wine
 WINE_DLLS := ntdll kernelbase kernel32 msvcrt ucrtbase apisetschema advapi32 sechost cryptbase
 WINE_PROGS := cmd notepad
 # DLL propias de MONE (user/sistema/): user32 y gdi32 con las ventanas, y
-# shell32, oleaut32, shlwapi, comctl32 y comdlg32 para los programas (como el
-# Bloc de notas de Wine).
-MONE_DLLS := user32 gdi32 shell32 oleaut32 shlwapi comctl32 comdlg32
+# shell32, oleaut32, shlwapi, comctl32, comdlg32 y ole32 para los programas
+# (como el Bloc de notas de Wine o el Administrador de archivos de 7-Zip).
+MONE_DLLS := user32 gdi32 shell32 oleaut32 shlwapi comctl32 comdlg32 ole32
 MONE_DLL_FILES := $(patsubst %,$(BUILD)/sistema/%.dll,$(MONE_DLLS))
 # 7-Zip de consola (7za.exe): un programa real de Windows para probar MONE.
 SEVENZIP_VERSION := 26.00
@@ -64,10 +64,12 @@ DISK_FILES := docs/leeme-disco.txt=/leeme.txt \
     $(foreach d,$(MONE_DLLS),$(BUILD)/sistema/$(d).dll=/sistema/$(d).dll) \
     $(foreach n,$(WINE_NLS),$(WINE_DIR)/nls/$(n).nls=/sistema/nls/$(n).nls) \
     $(SEVENZIP_DIR)/7za.exe=/programas/7za.exe $(SEVENZIP_DIR)/7za-licencia.txt=/programas/7za-licencia.txt \
+    $(SEVENZIP_DIR)/fm/7zFM.exe=/programas/7-Zip/7zFM.exe $(SEVENZIP_DIR)/fm/7z.dll=/programas/7-Zip/7z.dll \
+    $(SEVENZIP_DIR)/fm/Lang/es.txt=/programas/7-Zip/Lang/es.txt $(SEVENZIP_DIR)/7za-licencia.txt=/programas/7-Zip/License.txt \
     $(foreach e,$(WIN_EXES),$(BUILD)/win/$(e).exe=/programas/$(e).exe) \
     fonts/OFL.txt=/sistema/letra-licencia.txt \
-    docs/plan.md="/documentos/plan de MONE.md"
-DISK_DEPS := docs/leeme-disco.txt docs/plan.md fonts/OFL.txt scripts/make-disk.py \
+    docs/plan.md="/documentos/plan de MONE.md" $(BUILD)/ejemplo.7z=/documentos/ejemplo.7z
+DISK_DEPS := docs/leeme-disco.txt docs/plan.md fonts/OFL.txt scripts/make-disk.py $(BUILD)/ejemplo.7z \
     $(patsubst %,$(BUILD)/user/%.elf,$(USER_PROGS) $(DISK_ONLY_PROGS)) \
     $(WINE_STAMP) $(WIN_EXE_FILES) $(MONE_DLL_FILES) $(SEVENZIP_STAMP)
 USER_CFLAGS := \
@@ -147,6 +149,16 @@ $(SEVENZIP_STAMP): scripts/get-7zip.sh
 
 7zip: $(SEVENZIP_STAMP)
 
+# Un archivo comprimido de ejemplo para abrir con el Administrador de
+# archivos de 7-Zip: el plan y el leeme, en una carpeta "ejemplo".
+$(BUILD)/ejemplo.7z: docs/plan.md docs/leeme-disco.txt
+	@mkdir -p $(BUILD)/ejemplo-tmp/ejemplo
+	cp docs/plan.md $(BUILD)/ejemplo-tmp/ejemplo/plan.md
+	cp docs/leeme-disco.txt $(BUILD)/ejemplo-tmp/ejemplo/leeme.txt
+	rm -f $@
+	cd $(BUILD)/ejemplo-tmp && 7z a -bd ../ejemplo.7z ejemplo >/dev/null
+	rm -rf $(BUILD)/ejemplo-tmp
+
 # gdi32 lleva la letra de 8x16 puntos; user32 tiene las ventanas en
 # ventanas.c y usa funciones propias de la gdi32 de MONE.
 MONE_DLL_CFLAGS := -O2 -Wall -Wextra -Ikernel/src -Iuser/sistema -shared -nostdlib -e DllMain
@@ -167,10 +179,17 @@ $(BUILD)/sistema/user32.dll: user/sistema/user32.c user/sistema/ventanas.c user/
 
 # Las demás DLL propias se enlazan sin biblioteca de C, con kernel32 y lo
 # que pida cada una.
-DLL_LIBS_shell32 := -luser32
+DLL_LIBS_shell32 := -luser32 -lgdi32 -lcomctl32
 DLL_LIBS_shlwapi := -luser32 -ladvapi32
+DLL_LIBS_ole32 := -luser32
 DLL_LIBS_comctl32 := -luser32 $(BUILD)/sistema/libgdi32mone.a
 DLL_LIBS_comdlg32 := -luser32 $(BUILD)/sistema/libgdi32mone.a -lshlwapi
+# comctl32 tiene varios archivos: los controles van aparte.
+COMCTL32_SRCS := user/sistema/comctl32.c user/sistema/lista.c user/sistema/barras.c user/sistema/imagenes.c
+$(BUILD)/sistema/comctl32.dll: $(COMCTL32_SRCS) user/sistema/comctl32_int.h user/sistema/comctl32.def user/sistema/gdi_mone.h user/sistema/minic.h
+	@mkdir -p $(dir $@)
+	$(WIN_CC) -O2 -Wall -Wextra -Ikernel/src -Iuser/sistema -shared -nostdlib -e DllMain $(COMCTL32_SRCS) user/sistema/comctl32.def $(DLL_LIBS_comctl32) -lkernel32 -o $@
+	x86_64-w64-mingw32-strip $@
 $(BUILD)/sistema/comctl32.dll $(BUILD)/sistema/comdlg32.dll: $(BUILD)/sistema/libgdi32mone.a
 $(BUILD)/sistema/%.dll: user/sistema/%.c user/sistema/%.def
 	@mkdir -p $(dir $@)
