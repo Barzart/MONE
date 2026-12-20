@@ -28,6 +28,12 @@ hace público y, si quieres, aparece tu nombre como quien lo encontró.
 - Cada programa tiene su propia memoria, y solo puede tocar sus propias ventanas.
 - Apps aisladas (`aislado <programa>`): solo ven su carpeta, `/sistema` y la
   carpeta del usuario.
+- Red: cada paquete que llega se mide y se revisa antes de usarlo; se
+  descartan fragmentos IP, paquetes falsificados y ecos a la difusión; las
+  respuestas de ping tienen un límite por segundo; la tabla ARP no acepta
+  respuestas que nadie pidió; MONE no abre ningún puerto (no hay servidores
+  escuchando). Una prueba automática ataca a MONE con un enrutador falso
+  (`scripts/red-hostil.py`).
 
 Todavía no hay cifrado del disco: quien saca el disco y lo lee en otra PC ve
 los archivos. Viene más adelante (ver el plan). MONE es un proyecto joven: no
@@ -60,6 +66,11 @@ becomes public and, if you want, you are credited as the finder.
 - Each program has its own memory and can only touch its own windows.
 - Isolated apps (`aislado <program>`): they only see their folder, `/sistema`
   and the user's folder.
+- Network: every incoming packet is measured and checked before it is used;
+  IP fragments, forged packets and echoes to the broadcast address are
+  dropped; ping replies are rate-limited; the ARP table does not accept
+  replies nobody asked for; MONE opens no ports (no servers listening). An
+  automatic test attacks MONE with a fake router (`scripts/red-hostil.py`).
 
 There is no disk encryption yet: anyone who takes the disk out and reads it on
 another PC sees the files. It comes later (see the plan). MONE is a young

@@ -9,6 +9,7 @@
 #include "pci.h"
 #include "pmm.h"
 #include "desktop.h"
+#include "net.h"
 #include "nt.h"
 #include "pe.h"
 #include "process.h"
@@ -121,6 +122,8 @@ static void cmd_help(void) {
             "  ps                  lista hilos y procesos\n"
             "  memoria             muestra el uso de memoria\n"
             "  seguridad           muestra las protecciones contra ataques\n"
+            "  red                 muestra las tarjetas de red y la direccion IP\n"
+            "  ping <ip>           prueba si otra computadora responde\n"
             "  quien               muestra con que usuario entraste\n"
             "  usuarios            lista los usuarios de esta PC\n"
             "  usuario-nuevo <n> [admin]  crea un usuario (solo administradores)\n"
@@ -615,6 +618,10 @@ static void execute(char *line) {
         users_console_login();
     } else if (str_eq(line, "seguridad")) {
         cmd_security();
+    } else if (str_eq(line, "red")) {
+        net_cmd_info();
+    } else if (str_eq(line, "ping")) {
+        net_cmd_ping(args);
     } else if (str_eq(line, "memoria")) {
         cmd_memory();
     } else if (str_eq(line, "tiempo")) {

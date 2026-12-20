@@ -21,6 +21,10 @@
 #      /sistema, y las direcciones cambian en cada ejecución (ASLR); se crea
 #      el primer usuario, otro usuario normal no puede tocar lo ajeno y una
 #      contraseña equivocada no entra; una app aislada solo toca lo suyo,
+#   6c. la red (cable): la tarjeta Intel e1000 o e1000e recibe una
+#      dirección por DHCP del "enrutador" de QEMU y "ping 10.0.2.2" contesta;
+#      con RED_HOSTIL, un enrutador falso (scripts/red-hostil.py) le manda
+#      paquetes rotos y engañosos y MONE debe aguantarlos,
 #   7. el escritorio: se abre, se arrastra una ventana con el mouse, un clic
 #      trae la consola al frente, un programa de Windows abre su ventana
 #      (se escribe en ella y se aprietan sus botones), otro con menú,
@@ -160,6 +164,14 @@ probar() {
     if [ -n "${NTFS:-}" ]; then
         set -- "$@" -drive "file=$NTFS,format=raw,if=none,id=ntfs,snapshot=on" -device ide-hd,drive=ntfs,bus=ide.1
     fi
+    if [ -n "${RED_HOSTIL:-}" ]; then
+        # Cable falso hacia scripts/red-hostil.py: cada trama va en un datagrama UDP.
+        hostil="build/red-hostil-$nombre.txt"
+        rm -f "$hostil"
+        python3 scripts/red-hostil.py 20770 20771 "$hostil" &
+        set -- "$@" -netdev dgram,id=hostil,local.type=inet,local.host=127.0.0.1,local.port=20771,remote.type=inet,remote.host=127.0.0.1,remote.port=20770 \
+            -device e1000,netdev=hostil
+    fi
     timeout "$((TIMEOUT * 9))" qemu-system-x86_64 -M q35 -boot d -cdrom "$ISO" \
         -display none -serial "file:$log" -monitor "unix:$sock,server,nowait" \
         -no-reboot "$@" 2>/dev/null &
@@ -187,6 +199,35 @@ probar() {
     if [ "$resultado" = "OK" ]; then
         teclear "$sock" "esperar hola"
         esperar "$log" "(hola) termino con codigo 0" || resultado="FALLO (no ejecuto un programa incluido)"
+    fi
+    case "${RED_HOSTIL:-} $* " in
+    " "*" -nic user"*)
+        if [ "$resultado" = "OK" ]; then
+            esperar "$log" "red0 conectada: IP 10.0.2.15/24, puerta de enlace 10.0.2.2" || resultado="FALLO (la red no obtuvo direccion por DHCP)"
+        fi
+        if [ "$resultado" = "OK" ]; then
+            teclear "$sock" "ping 10.0.2.2"
+            esperar "$log" "Ping a 10.0.2.2: 4 enviados, 4 recibidos" || resultado="FALLO (ping a la puerta de enlace)"
+            teclear "$sock" "red"
+            esperar "$log" "DNS 10.0.2.3" || resultado="FALLO (comando red)"
+        fi
+        ;;
+    " "*" -nic none"*)
+        if [ "$resultado" = "OK" ]; then
+            esperar "$log" "no se encontro ninguna tarjeta de red" || resultado="FALLO (sin tarjeta de red)"
+        fi
+        ;;
+    esac
+    if [ "$resultado" = "OK" ] && [ -n "${RED_HOSTIL:-}" ]; then
+        esperar "$log" "red0 conectada: IP 192.168.77.50/24" || resultado="FALLO (la red hostil engano al DHCP)"
+        sleep 3
+        teclear "$sock" "ping 192.168.77.1"
+        esperar "$log" "Ping a 192.168.77.1: 4 enviados, 4 recibidos" || resultado="FALLO (ping en la red hostil)"
+        esperar "$hostil" "RED HOSTIL" || resultado="FALLO (la prueba de red hostil no termino)"
+        if [ "$resultado" = "OK" ] && ! grep -q "RED HOSTIL: OK" "$hostil"; then
+            resultado="FALLO ($(head -1 "$hostil"))"
+        fi
+        cat "$hostil" 2>/dev/null
     fi
     if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
         esperar "$log" "Archivos: FAT32 'MONE'" || resultado="FALLO (no monto el disco)"
@@ -516,13 +557,14 @@ SUMA_NOTA=$(python3 -c "import zlib;print('%08x' % zlib.crc32(b'Hola desde el Bl
 SUMA_PLAN=$(python3 -c "import zlib;print('%08x' % zlib.crc32(open('docs/plan.md','rb').read()))")
 SUMA_FRAGMENTADO=$(python3 scripts/make-ntfs-disk.py --sumas | cut -d" " -f1)
 
-NTFS=build/disco-ntfs.img probar bios-mbr-ntfs build/disco-mbr.img -m 512M
+# Red: cada configuración prueba otra tarjeta (o ninguna).
+NTFS=build/disco-ntfs.img probar bios-mbr-ntfs build/disco-mbr.img -m 512M -nic user,model=e1000
 # Procesador con las protecciones SMEP, SMAP y UMIP (etapa 7b); las demás
 # configuraciones prueban un procesador sin ellas.
 CPU_SEGURO="qemu64,+smep,+smap,+umip,+rdrand"
-probar uefi-gpt build/disco-gpt.img -m 512M -bios "$OVMF" -cpu "$CPU_SEGURO"
-probar uefi-nvme-gpt nvme:build/disco-gpt.img -m 512M -bios "$OVMF"
-probar bios-4cpu-4g-gpt build/disco-gpt.img -m 4G -smp 4 -cpu "$CPU_SEGURO"
-probar bios-sin-disco - -m 512M
+probar uefi-gpt build/disco-gpt.img -m 512M -bios "$OVMF" -cpu "$CPU_SEGURO" -nic user,model=e1000e
+probar uefi-nvme-gpt nvme:build/disco-gpt.img -m 512M -bios "$OVMF" -nic none
+probar bios-4cpu-4g-gpt build/disco-gpt.img -m 4G -smp 4 -cpu "$CPU_SEGURO" -nic user,model=e1000e
+RED_HOSTIL=1 probar bios-sin-disco - -m 512M -nic none
 
 exit "$fallos"

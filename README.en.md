@@ -169,7 +169,16 @@ The full plan (architecture, stages, tools, license and comparison with ReactOS 
   - Kernel memory (pages and heap) now has a lock: a thread switch right in the middle can no longer hand out the same memory twice. It also prepares for using several processors.
   - Still pending for later: letting several threads of the same Windows program make kernel calls at the same time (today they go one at a time per program, which is safer but slower).
 
-Next in the plan: more Windows programs and, at the end, MONE 0.1 on USB.
+- **Network, part 1: cable, IP address and ping.** MONE connects to the network by cable.
+  - Driver for Intel PRO/1000 cards (**e1000**: the 82540EM found in QEMU, VirtualBox and VMware, and other desktop cards) and **e1000e** (82574L and 82583V).
+  - MONE's own network stack: Ethernet, ARP, IPv4, ICMP (ping) and UDP.
+  - **DHCP**: when the cable is connected, MONE asks the home router for an address and learns the gateway and the DNS servers. It renews the lease by itself halfway through.
+  - New commands: `red` (cards, IP address, DNS and packets) and `ping <ip>`.
+  - Security: everything that comes from the network is treated as hostile. Headers are measured before they are read, checksums are verified, IP fragments, packets pretending to come from MONE and echoes to the broadcast address are dropped, ping replies are limited (50 per second), and the ARP table does not let a forged reply change the router's address (against "ARP poisoning").
+  - The automatic test uses the e1000 and the e1000e: it gets an address by DHCP and pings the gateway. Another test connects MONE to a fake router (`scripts/red-hostil.py`) that sends it fake DHCP offers, broken packets, a ping flood and forged ARP replies: MONE must withstand all of it and keep working.
+  - Next: DNS (names like `example.com`) and TCP, then Winsock for Windows programs, more cards (virtio-net, Realtek) and Wi-Fi.
+
+Next in the plan: the network (DNS and TCP), more Windows programs and, at the end, MONE 0.1 on USB.
 
 ## Build and test
 
@@ -189,7 +198,7 @@ make           # builds the kernel and creates build/mone.iso
 make disks     # creates FAT32 (MBR and GPT) and NTFS test disks in build/ (NTFS uses sudo and ntfs-3g)
 make run-bios  # boots in QEMU with BIOS
 make run-uefi  # boots in QEMU with UEFI
-make test      # boots with BIOS, UEFI and 4 CPUs/4 GiB; tests processes, keyboard, console, SATA and NVMe disks, FAT and NTFS, .exe programs, cmd and 7-Zip
+make test      # boots with BIOS, UEFI and 4 CPUs/4 GiB; tests processes, keyboard, console, SATA and NVMe disks, FAT and NTFS, .exe programs, cmd, 7-Zip and the network
 ```
 
 The `build/mone.iso` image can also be written to a USB stick to try on a real PC; it opens the MONE command console. The keyboard uses the Latin American layout (ñ, accents and AltGr). The console commands are in Spanish for now; English commands will come with the language selection.
