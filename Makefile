@@ -42,9 +42,9 @@ WINE_VERSION := 11.0
 WINE_DIR := $(BUILD)/wine
 WINE_DLLS := ntdll kernelbase kernel32 msvcrt ucrtbase apisetschema advapi32 sechost cryptbase
 WINE_PROGS := cmd
-# DLL mínimas propias de MONE (user/sistema/) para los programas de consola,
-# hasta que haya gráficos y se usen las completas de Wine.
-MONE_DLLS := user32 shell32 oleaut32
+# DLL propias de MONE (user/sistema/): user32 y gdi32 con las ventanas, y
+# shell32 y oleaut32 mínimas para los programas de consola.
+MONE_DLLS := user32 gdi32 shell32 oleaut32
 MONE_DLL_FILES := $(patsubst %,$(BUILD)/sistema/%.dll,$(MONE_DLLS))
 # 7-Zip de consola (7za.exe): un programa real de Windows para probar MONE.
 SEVENZIP_VERSION := 26.00
@@ -52,7 +52,7 @@ SEVENZIP_DIR := $(BUILD)/7zip
 SEVENZIP_STAMP := $(SEVENZIP_DIR)/VERSION
 WINE_NLS := locale l_intl sortdefault c_437 c_850 c_1252 c_20127 normnfc normnfd normnfkc normnfkd normidna
 WINE_STAMP := $(WINE_DIR)/VERSION
-WIN_EXES := hola vuelve flotante falta holamundo hilos registro hijo padre
+WIN_EXES := hola vuelve flotante falta holamundo hilos registro hijo padre ventana
 WIN_CC   := x86_64-w64-mingw32-gcc
 WIN_EXE_FILES := $(patsubst %,$(BUILD)/win/%.exe,$(WIN_EXES))
 
@@ -127,7 +127,25 @@ $(SEVENZIP_STAMP): scripts/get-7zip.sh
 
 7zip: $(SEVENZIP_STAMP)
 
-# Las DLL propias se enlazan sin biblioteca de C, solo con kernel32.
+# gdi32 lleva la letra de 8x16 puntos; user32 tiene las ventanas en
+# ventanas.c y usa funciones propias de la gdi32 de MONE.
+MONE_DLL_CFLAGS := -O2 -Wall -Wextra -Ikernel/src -Iuser/sistema -shared -nostdlib -e DllMain
+
+$(BUILD)/sistema/gdi32.dll: user/sistema/gdi32.c user/sistema/gdi32.def user/sistema/gdi_mone.h kernel/src/cp437.h $(BUILD)/gen/font.c
+	@mkdir -p $(dir $@)
+	$(WIN_CC) $(MONE_DLL_CFLAGS) user/sistema/gdi32.c $(BUILD)/gen/font.c user/sistema/gdi32.def -lkernel32 -o $@
+	x86_64-w64-mingw32-strip $@
+
+$(BUILD)/sistema/libgdi32mone.a: user/sistema/gdi32.def
+	@mkdir -p $(dir $@)
+	x86_64-w64-mingw32-dlltool -d $< -l $@
+
+$(BUILD)/sistema/user32.dll: user/sistema/user32.c user/sistema/ventanas.c user/sistema/user32.def user/sistema/gdi_mone.h kernel/src/moneui.h $(BUILD)/sistema/libgdi32mone.a
+	@mkdir -p $(dir $@)
+	$(WIN_CC) $(MONE_DLL_CFLAGS) user/sistema/user32.c user/sistema/ventanas.c user/sistema/user32.def $(BUILD)/sistema/libgdi32mone.a -lkernel32 -o $@
+	x86_64-w64-mingw32-strip $@
+
+# Las demás DLL propias se enlazan sin biblioteca de C, solo con kernel32.
 $(BUILD)/sistema/%.dll: user/sistema/%.c user/sistema/%.def
 	@mkdir -p $(dir $@)
 	$(WIN_CC) -O2 -Wall -Wextra -shared -nostdlib -e DllMain $< user/sistema/$*.def -lkernel32 -o $@
@@ -140,6 +158,11 @@ $(BUILD)/sistema/%.dll: user/sistema/%.c user/sistema/%.def
 $(BUILD)/win/holamundo.exe $(BUILD)/win/hilos.exe $(BUILD)/win/registro.exe $(BUILD)/win/hijo.exe $(BUILD)/win/padre.exe: $(BUILD)/win/%.exe: user/win/%.c
 	@mkdir -p $(dir $@)
 	$(WIN_CC) -O2 -Wall $< -o $@
+
+# ventana.exe es un programa de Windows con ventana (gcc -mwindows).
+$(BUILD)/win/ventana.exe: user/win/ventana.c
+	@mkdir -p $(dir $@)
+	$(WIN_CC) -O2 -Wall -municode -mwindows $< -o $@
 
 # falta.exe usa una función que no existe en kernel32.dll, para comprobar
 # que MONE lo explica en lugar de fallar.

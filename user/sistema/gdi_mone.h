@@ -1,0 +1,14 @@
+/* SPDX-License-Identifier: LGPL-2.1-or-later */
+/* Funciones propias de la gdi32.dll de MONE que usa su user32.dll. */
+#ifndef MONE_GDI_MONE_H
+#define MONE_GDI_MONE_H
+
+#include <windows.h>
+
+/* Un DC que dibuja en bits (w x h puntos, pitch puntos por fila). El (0, 0)
+ * del DC cae en (ox, oy) de la imagen y nada se dibuja fuera de clip. */
+HDC WINAPI MoneCreateDC(DWORD *bits, int w, int h, int pitch, int ox, int oy, const RECT *clip);
+BOOL WINAPI MoneDeleteDC(HDC dc);
+int WINAPI MoneFillRect(HDC dc, const RECT *r, HBRUSH brush);
+
+#endif

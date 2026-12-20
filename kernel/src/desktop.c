@@ -16,7 +16,13 @@
 #include "desktop.h"
 #include "gfx.h"
 #include "heap.h"
+#include "keyboard.h"
+#include "moneui.h"
 #include "mouse.h"
+#include "nt.h"
+#include "process.h"
+#include "usercopy.h"
+#include "utf8.h"
 #include "pmm.h"
 #include "rtc.h"
 #include "sched.h"
@@ -30,16 +36,27 @@ void *memcpy(void *dest, const void *src, size_t n);
 #define TOPBAR_H   30   /* Barra de arriba, pegada al borde. */
 #define DOCK_H     80   /* Espacio del muelle de abajo (con su margen). */
 #define DOCK_ICON  48
-#define MAX_WINDOWS 4
+#define MAX_WINDOWS 16
+#define FIXED_WINDOWS 3   /* Consola, "Acerca de" y "Bienvenida". */
+#define APP_WINDOWS_PER_PROCESS 8
+#define EVENT_QUEUE 64
 
-enum window_kind { WIN_CONSOLE, WIN_ABOUT, WIN_WELCOME };
+enum window_kind { WIN_CONSOLE, WIN_ABOUT, WIN_WELCOME, WIN_APP };
 
 struct window {
     enum window_kind kind;
+    bool used;
     const char *title;
     struct rect r;          /* Marco completo, barra de título incluida. */
-    struct surface content; /* Lo de adentro (solo la consola lo guarda). */
+    struct surface content; /* Lo de adentro (la consola y los programas). */
     bool visible;
+    /* Solo las ventanas de programas: */
+    struct process *owner;
+    uint32_t id;
+    bool shown_once;        /* Ya se mostró una vez (ver MUI_SHOW). */
+    char title_buf[MUI_MAX_TITLE * 3 + 1];
+    struct mui_event events[EVENT_QUEUE];
+    unsigned ev_head, ev_count;
 };
 
 /* Colores del tema: claro, con acento azul. */
@@ -76,6 +93,28 @@ static void log_event(const char *what, const char *title) {
     serial_write(what);
     if (title != NULL) { serial_write(": "); serial_write(title); }
     serial_write("\r\n");
+}
+
+/* Candado de las ventanas: lo toman el hilo del escritorio y los programas
+ * que piden algo. Quien espera cede el procesador (no gira con las
+ * interrupciones apagadas), porque dibujar puede tardar. */
+static struct thread *volatile lock_owner;
+
+static void ui_lock(void) {
+    struct thread *self = thread_current();
+    for (;;) {
+        uint64_t flags;
+        __asm__ volatile ("pushfq; popq %0; cli" : "=r"(flags) : : "memory");
+        bool got = lock_owner == NULL;
+        if (got) lock_owner = self;
+        if (flags & 0x200) __asm__ volatile ("sti");
+        if (got) return;
+        thread_yield();
+    }
+}
+
+static void ui_unlock(void) {
+    lock_owner = NULL;
 }
 
 void desktop_set_framebuffer(struct limine_framebuffer *fb) {
@@ -211,6 +250,8 @@ static void draw_window(struct window *w, bool focused) {
         uint64_t flags = console_lock(); /* Que la terminal no escriba a medias. */
         gfx_blit(&back, c.x, c.y, &w->content, 0, 0, c.w, c.h, visible);
         console_unlock(flags);
+    } else if (w->kind == WIN_APP) {
+        gfx_blit(&back, c.x, c.y, &w->content, 0, 0, c.w, c.h, visible);
     } else if (w->kind == WIN_ABOUT) {
         draw_about(&back, c);
     } else {
@@ -220,7 +261,7 @@ static void draw_window(struct window *w, bool focused) {
 
 /* El muelle: el botón M y un ícono por ventana, centrado abajo. */
 static struct rect dock_rect(void) {
-    int32_t n = 1 + window_count;
+    int32_t n = 1 + window_count; /* window_count: ventanas en uso. */
     int32_t w = 16 * 2 + n * DOCK_ICON + (n - 1) * 12 + 13;
     return (struct rect){ (back.w - w) / 2, back.h - DOCK_H + 8, w, DOCK_ICON + 16 };
 }
@@ -232,7 +273,15 @@ static struct rect dock_icon(int slot) {
     return (struct rect){ x, d.y + 8, DOCK_ICON, DOCK_ICON };
 }
 
-static void draw_icon(struct rect r, int kind) {
+/* La ventana del lugar slot del muelle (en el orden en que se abrieron). */
+static int dock_window(int slot) {
+    for (int i = 0; i < MAX_WINDOWS; i++) {
+        if (windows[i].used && slot-- == 0) return i;
+    }
+    return 0;
+}
+
+static void draw_icon(struct rect r, int kind, const char *title) {
     struct rect clip = r;
     if (kind < 0) { /* Botón M: degradado de colores. */
         gfx_round_gradient(&back, r, 12, RGB(0xff, 0x7a, 0x59), RGB(0x5b, 0x6c, 0xff));
@@ -245,9 +294,20 @@ static void draw_icon(struct rect r, int kind) {
     } else if (kind == WIN_ABOUT) {
         gfx_round_gradient(&back, r, 12, RGB(0x6f, 0xa8, 0xff), RGB(0x3a, 0x6f, 0xe0));
         gfx_text_big(&back, r.x + 16, r.y + 8, "i", RGB(0xff, 0xff, 0xff), clip, 2);
-    } else {
+    } else if (kind == WIN_WELCOME) {
         gfx_round_gradient(&back, r, 12, RGB(0xff, 0xd8, 0x6b), RGB(0xff, 0xa8, 0x3a));
         gfx_text(&back, r.x + 8, r.y + 16, "Hola", RGB(0x5a, 0x33, 0x00), clip);
+    } else { /* Programa: la primera letra de su título. */
+        gfx_round_gradient(&back, r, 12, RGB(0xb4, 0x8c, 0xff), RGB(0x7a, 0x4c, 0xe0));
+        char letter[2] = { '?', '\0' };
+        for (const char *t = title; t != NULL && *t != '\0'; t++) {
+            if ((*t >= 'a' && *t <= 'z') || (*t >= 'A' && *t <= 'Z') || (*t >= '0' && *t <= '9')) {
+                letter[0] = *t;
+                break;
+            }
+        }
+        if (letter[0] >= 'a' && letter[0] <= 'z') letter[0] = (char)(letter[0] - 32);
+        gfx_text_big(&back, r.x + 16, r.y + 8, letter, RGB(0xff, 0xff, 0xff), clip, 2);
     }
 }
 
@@ -255,12 +315,13 @@ static void draw_dock(void) {
     struct rect d = dock_rect();
     gfx_round_blend(&back, (struct rect){ d.x, d.y + 3, d.w, d.h }, 22, 0, 40); /* Sombra. */
     gfx_round_blend(&back, d, 22, RGB(0xf4, 0xf6, 0xfb), 150);
-    draw_icon(dock_icon(0), -1);
+    draw_icon(dock_icon(0), -1, NULL);
     struct rect sep = dock_icon(1);
     gfx_fill(&back, (struct rect){ sep.x - 13, d.y + 14, 1, d.h - 28 }, RGB(0x9a, 0xa3, 0xb3));
-    for (int i = 0; i < window_count; i++) {
-        struct rect r = dock_icon(i + 1);
-        draw_icon(r, windows[i].kind);
+    for (int slot = 0; slot < window_count; slot++) {
+        int i = dock_window(slot);
+        struct rect r = dock_icon(slot + 1);
+        draw_icon(r, windows[i].kind, windows[i].title);
         if (windows[i].visible) { /* Punto: la ventana está abierta. */
             gfx_round_blend(&back, (struct rect){ r.x + r.w / 2 - 2, r.y + r.h + 3, 5, 5 }, 2,
                             RGB(0x2a, 0x31, 0x3d), 255);
@@ -388,7 +449,39 @@ static void make_wallpaper(void) {
 
 /* --- Ventanas --- */
 
+/* --- Eventos para los programas --- */
+
+static int capture = -1;      /* Ventana de programa que recibe el mouse. */
+static uint8_t capture_buttons;
+
+static void push_event(struct window *w, uint32_t type, int32_t x, int32_t y, uint32_t buttons, uint32_t code) {
+    if (w->kind != WIN_APP) return;
+    if (type == MUI_EV_MOVE && w->ev_count > 0) {
+        /* Un movimiento seguido de otro: basta con el último. */
+        struct mui_event *last = &w->events[(w->ev_head + w->ev_count - 1) % EVENT_QUEUE];
+        if (last->type == MUI_EV_MOVE) {
+            last->x = x;
+            last->y = y;
+            last->buttons = buttons;
+            return;
+        }
+    }
+    if (w->ev_count == EVENT_QUEUE) return; /* El programa no lee: se pierden. */
+    struct mui_event *e = &w->events[(w->ev_head + w->ev_count) % EVENT_QUEUE];
+    memset(e, 0, sizeof(*e));
+    e->id = w->id;
+    e->type = type;
+    e->x = x;
+    e->y = y;
+    e->buttons = buttons;
+    e->code = code;
+    w->ev_count++;
+}
+
+static int top_window(void);
+
 static void raise(int idx) {
+    int before = top_window();
     int pos = -1;
     for (int i = 0; i < window_count; i++) if (order[i] == idx) pos = i;
     if (pos < 0) return;
@@ -396,6 +489,10 @@ static void raise(int idx) {
     order[window_count - 1] = idx;
     windows[idx].visible = true;
     log_event("al frente", windows[idx].title);
+    if (before != idx) {
+        if (before >= 0) push_event(&windows[before], MUI_EV_BLUR, 0, 0, 0, 0);
+        push_event(&windows[idx], MUI_EV_FOCUS, 0, 0, 0, 0);
+    }
 }
 
 static int window_at(int32_t x, int32_t y) {
@@ -422,8 +519,9 @@ static void on_press(int32_t x, int32_t y) {
             raise(1);
             return;
         }
-        for (int i = 0; i < window_count; i++) {
-            if (rect_contains(dock_icon(i + 1), x, y)) {
+        for (int slot = 0; slot < window_count; slot++) {
+            int i = dock_window(slot);
+            if (rect_contains(dock_icon(slot + 1), x, y)) {
                 if (windows[i].visible && top_window() == i) {
                     windows[i].visible = false;
                     log_event("escondida", windows[i].title);
@@ -439,6 +537,16 @@ static void on_press(int32_t x, int32_t y) {
     if (idx < 0) return;
     struct window *w = &windows[idx];
     raise(idx);
+    if (w->kind == WIN_APP && rect_contains(button_rect(w, 0), x, y)) {
+        /* El programa decide si cierra (puede preguntar antes). */
+        push_event(w, MUI_EV_CLOSE, 0, 0, 0, 0);
+        log_event("pide cerrar", w->title);
+        return;
+    }
+    if (w->kind == WIN_APP && rect_contains(content_rect(w), x, y)) {
+        capture = idx;
+        return;
+    }
     if (rect_contains(button_rect(w, 0), x, y) || rect_contains(button_rect(w, 1), x, y)) {
         /* Cerrar o esconder: por ahora las dos la esconden; la barra la devuelve. */
         w->visible = false;
@@ -452,11 +560,53 @@ static void on_press(int32_t x, int32_t y) {
     }
 }
 
+/* Mouse para las ventanas de programas: lo recibe la que tiene la
+ * captura (se apretó un botón adentro) o, si no, la del frente cuando el
+ * puntero está sobre su área. */
+static void app_mouse(const struct mouse_state *m) {
+    int target = capture;
+    if (target < 0) {
+        int top = top_window();
+        if (top >= 0 && windows[top].kind == WIN_APP && window_at(m->x, m->y) == top
+            && rect_contains(content_rect(&windows[top]), m->x, m->y)) {
+            target = top;
+        }
+    }
+    if (target < 0) return;
+    struct window *w = &windows[target];
+    struct rect c = content_rect(w);
+    int32_t x = m->x - c.x, y = m->y - c.y;
+    uint8_t changed = (uint8_t)((m->buttons ^ capture_buttons) & 7);
+    if (capture < 0) changed = 0;
+    push_event(w, MUI_EV_MOVE, x, y, m->buttons & 7, 0);
+    for (uint8_t b = 1; b <= 4; b <<= 1) {
+        if (!(changed & b)) continue;
+        push_event(w, (m->buttons & b) ? MUI_EV_DOWN : MUI_EV_UP, x, y, m->buttons & 7, b);
+    }
+    capture_buttons = m->buttons & 7;
+    if (capture >= 0 && capture_buttons == 0) capture = -1;
+}
+
 static void apply_mouse(const struct mouse_state *m) {
     cursor_x = m->x;
     cursor_y = m->y;
     bool left = m->buttons & MOUSE_LEFT, was_left = last_buttons & MOUSE_LEFT;
-    if (left && !was_left) on_press(m->x, m->y);
+    bool any = (m->buttons & 7) != 0, was_any = (last_buttons & 7) != 0;
+    if (any && !was_any) {
+        if (left) {
+            on_press(m->x, m->y);
+        } else { /* Botón derecho o del medio: solo para los programas. */
+            int idx = window_at(m->x, m->y);
+            if (idx >= 0 && windows[idx].kind == WIN_APP && rect_contains(content_rect(&windows[idx]), m->x, m->y)) {
+                raise(idx);
+                capture = idx;
+            }
+        }
+        if (capture >= 0) {
+            capture_buttons = 0; /* Así el clic que capturó llega como "apretado". */
+        }
+    }
+    if (capture >= 0 || drag < 0) app_mouse(m);
     if (left && drag >= 0) {
         windows[drag].r.x = m->x - drag_dx;
         windows[drag].r.y = m->y - drag_dy;
@@ -481,11 +631,46 @@ static void handle_mouse(void) {
     apply_mouse(&m);
 }
 
+/* El teclado, para la ventana de programa que está al frente: letras
+ * (UTF-8 a Unicode) y algunas teclas especiales con su código VK_. */
+static void handle_keys(void) {
+    static uint32_t cp, need;
+    int top = top_window();
+    if (top < 0 || windows[top].kind != WIN_APP) {
+        need = 0;
+        return;
+    }
+    struct window *w = &windows[top];
+    char ch;
+    while ((ch = keyboard_read_raw()) != 0) {
+        uint8_t b = (uint8_t)ch;
+        if (need > 0 && (b & 0xc0) == 0x80) {
+            cp = (cp << 6) | (b & 0x3f);
+            if (--need == 0) push_event(w, MUI_EV_CHAR, 0, 0, 0, cp);
+            continue;
+        }
+        need = 0;
+        if (b >= 0xf0) { cp = b & 0x07; need = 3; continue; }
+        if (b >= 0xe0) { cp = b & 0x0f; need = 2; continue; }
+        if (b >= 0xc0) { cp = b & 0x1f; need = 1; continue; }
+        if (b >= 0x80) continue;
+        uint32_t vk = 0;
+        if (b == '\n' || b == '\r') { vk = 0x0d; b = '\r'; }
+        else if (b == '\b' || b == 0x7f) { vk = 0x08; b = '\b'; }
+        else if (b == '\t') vk = 0x09;
+        else if (b == 0x1b) vk = 0x1b;
+        if (vk != 0) push_event(w, MUI_EV_KEY, 0, 0, 0, vk);
+        if (b >= 0x20 || vk != 0) push_event(w, MUI_EV_CHAR, 0, 0, 0, b);
+    }
+}
+
 static void desktop_thread(void *arg) {
     (void)arg;
     uint64_t last_clock = 0;
     while (!stopping) {
+        ui_lock();
         handle_mouse();
+        handle_keys();
         uint64_t now = timer_ticks();
         if (now - last_clock >= TIMER_HZ) { /* El reloj, una vez por segundo. */
             last_clock = now;
@@ -495,11 +680,274 @@ static void desktop_thread(void *arg) {
             dirty = false;
             compose();
         }
+        ui_unlock();
         thread_sleep_ms(16);
     }
     active = false;
     stopping = false;
     thread_exit();
+}
+
+/* --- Ventanas de programas (llamadas MUI_*) --- */
+
+static struct window *app_window(struct process *p, uint32_t id) {
+    uint32_t slot = id & 0xff;
+    if (slot < FIXED_WINDOWS || slot >= MAX_WINDOWS) return NULL;
+    struct window *w = &windows[slot];
+    if (!w->used || w->kind != WIN_APP || w->owner != p || w->id != id) return NULL;
+    return w;
+}
+
+static bool read_title(struct window *w, uint64_t title, uint32_t len) {
+    uint16_t buf[MUI_MAX_TITLE];
+    if (len > MUI_MAX_TITLE) len = MUI_MAX_TITLE;
+    if (len > 0 && !copy_from_user(buf, title, len * 2)) return false;
+    for (uint32_t i = 0; i < len; i++) {
+        if (buf[i] < 0x20 || buf[i] == 0x7f) buf[i] = ' '; /* Sin saltos de línea ni controles. */
+    }
+    utf16_to_utf8(buf, len, w->title_buf, sizeof(w->title_buf));
+    if (w->title_buf[0] == '\0') append(w->title_buf, sizeof(w->title_buf), "Programa");
+    w->title = w->title_buf;
+    return true;
+}
+
+static void remove_window(int idx) {
+    struct window *w = &windows[idx];
+    int pos = -1;
+    for (int i = 0; i < window_count; i++) if (order[i] == idx) pos = i;
+    if (pos >= 0) {
+        for (int i = pos; i < window_count - 1; i++) order[i] = order[i + 1];
+        window_count--;
+    }
+    if (capture == idx) capture = -1;
+    if (drag == idx) drag = -1;
+    log_event("ventana cerrada", w->title);
+    kfree(w->content.px);
+    uint32_t id = w->id;
+    memset(w, 0, sizeof(*w));
+    w->id = id; /* Para que el siguiente id de este lugar sea otro. */
+    dirty = true;
+}
+
+static ntstatus ui_create(struct process *p, uint64_t args) {
+    struct mui_window req;
+    if (!copy_from_user(&req, args, sizeof(req))) return STATUS_ACCESS_VIOLATION;
+    int32_t max_w = back.w - 2, max_h = back.h - TOPBAR_H - TITLE_H - 1;
+    if (req.w < 1 || req.h < 1) return STATUS_INVALID_PARAMETER;
+    if (req.w > max_w) req.w = max_w;
+    if (req.h > max_h) req.h = max_h;
+    int mine = 0, slot = -1;
+    for (int i = FIXED_WINDOWS; i < MAX_WINDOWS; i++) {
+        if (windows[i].used && windows[i].owner == p) mine++;
+        if (!windows[i].used && slot < 0) slot = i;
+    }
+    if (mine >= APP_WINDOWS_PER_PROCESS || slot < 0) return STATUS_NO_MEMORY;
+    struct window *w = &windows[slot];
+    uint32_t gen = ((w->id >> 8) + 1) & 0xffffff;
+    if (gen == 0) gen = 1;
+    struct surface content;
+    content.px = kmalloc((size_t)req.w * (size_t)req.h * 4);
+    if (content.px == NULL) return STATUS_NO_MEMORY;
+    content.w = req.w;
+    content.h = req.h;
+    content.pitch = req.w;
+    gfx_fill(&content, (struct rect){ 0, 0, req.w, req.h }, RGB(0xff, 0xff, 0xff));
+    memset(w, 0, sizeof(*w));
+    w->kind = WIN_APP;
+    w->owner = p;
+    w->id = (gen << 8) | (uint32_t)slot;
+    w->content = content;
+    if (!read_title(w, req.title, req.title_len)) {
+        kfree(content.px);
+        memset(w, 0, sizeof(*w));
+        return STATUS_ACCESS_VIOLATION;
+    }
+    int32_t x = req.x, y = req.y;
+    if (x != MUI_AUTO_POS && y != MUI_AUTO_POS) { /* Que nada se desborde: keep_on_screen hace el resto. */
+        if (x < -16384) x = -16384;
+        if (x > 16384) x = 16384;
+        if (y < -16384) y = -16384;
+        if (y > 16384) y = 16384;
+    }
+    if (x == MUI_AUTO_POS || y == MUI_AUTO_POS) { /* En cascada. */
+        int n = slot - FIXED_WINDOWS;
+        x = back.w / 2 - req.w / 2 + n * 28 - 60;
+        y = TOPBAR_H + 60 + TITLE_H + n * 28;
+    }
+    w->r = (struct rect){ x - 1, y - TITLE_H, req.w + 2, req.h + TITLE_H + 1 };
+    keep_on_screen(w);
+    w->used = true;
+    w->visible = false; /* Se ve con ShowWindow (MUI_SHOW). */
+    order[window_count++] = slot;
+    struct rect c = content_rect(w);
+    req.id = w->id;
+    req.x = c.x;
+    req.y = c.y;
+    req.w = c.w;
+    req.h = c.h;
+    char msg[MUI_MAX_TITLE * 3 + 64], num[16];
+    msg[0] = '\0';
+    append(msg, sizeof(msg), w->title);
+    append(msg, sizeof(msg), " | cliente ");
+    format_num(num, (uint64_t)c.x); append(msg, sizeof(msg), num);
+    append(msg, sizeof(msg), ",");
+    format_num(num, (uint64_t)c.y); append(msg, sizeof(msg), num);
+    append(msg, sizeof(msg), " ");
+    format_num(num, (uint64_t)c.w); append(msg, sizeof(msg), num);
+    append(msg, sizeof(msg), "x");
+    format_num(num, (uint64_t)c.h); append(msg, sizeof(msg), num);
+    log_event("ventana nueva", msg);
+    dirty = true;
+    if (!copy_to_user(args, &req, sizeof(req))) {
+        remove_window(slot);
+        return STATUS_ACCESS_VIOLATION;
+    }
+    return STATUS_SUCCESS;
+}
+
+static ntstatus ui_present(struct process *p, uint64_t args) {
+    struct mui_present req;
+    if (!copy_from_user(&req, args, sizeof(req))) return STATUS_ACCESS_VIOLATION;
+    struct window *w = app_window(p, req.id);
+    if (w == NULL) return STATUS_INVALID_HANDLE;
+    struct surface *c = &w->content;
+    /* Recortar a la ventana; todo en 64 bits para que nada se desborde. */
+    int64_t x0 = req.x < 0 ? 0 : req.x, y0 = req.y < 0 ? 0 : req.y;
+    int64_t x1 = (int64_t)req.x + req.w, y1 = (int64_t)req.y + req.h;
+    if (x1 > c->w) x1 = c->w;
+    if (y1 > c->h) y1 = c->h;
+    if (x0 >= x1 || y0 >= y1) return STATUS_SUCCESS;
+    if (req.pitch < (uint32_t)c->w || req.pitch > 65536) return STATUS_INVALID_PARAMETER;
+    for (int64_t y = y0; y < y1; y++) {
+        uint64_t src = req.pixels + ((uint64_t)y * req.pitch + (uint64_t)x0) * 4;
+        if (!copy_from_user(c->px + (size_t)y * (size_t)c->pitch + (size_t)x0, src, (size_t)(x1 - x0) * 4)) {
+            return STATUS_ACCESS_VIOLATION;
+        }
+    }
+    if (w->visible) dirty = true;
+    return STATUS_SUCCESS;
+}
+
+static bool pop_event(struct process *p, struct mui_event *out) {
+    for (int i = FIXED_WINDOWS; i < MAX_WINDOWS; i++) {
+        struct window *w = &windows[i];
+        if (!w->used || w->owner != p || w->ev_count == 0) continue;
+        *out = w->events[w->ev_head];
+        w->ev_head = (w->ev_head + 1) % EVENT_QUEUE;
+        w->ev_count--;
+        return true;
+    }
+    return false;
+}
+
+int64_t desktop_ui_call(uint32_t code, uint64_t args) {
+    struct process *p = process_current();
+    if (p == NULL) return STATUS_INVALID_PARAMETER;
+    if (code == MUI_CREATE && !active) {
+        /* El primer programa con ventana abre el escritorio. */
+        if (!desktop_start()) return STATUS_NOT_SUPPORTED;
+    }
+    if (back.px == NULL) return STATUS_NOT_SUPPORTED;
+    if (code == MUI_GET_EVENT) {
+        uint32_t timeout;
+        if (!get_user32(args + __builtin_offsetof(struct mui_event, timeout_ms), &timeout)) {
+            return STATUS_ACCESS_VIOLATION;
+        }
+        /* Se espera de a poco y nunca más de 100 ms seguidos: así el hilo
+         * vuelve pronto a su programa (y se puede terminar). */
+        if (timeout > 100) timeout = 100;
+        uint64_t until = timer_ticks() + (timeout * TIMER_HZ + 999) / 1000;
+        for (;;) {
+            struct mui_event e;
+            ui_lock();
+            bool got = pop_event(p, &e);
+            ui_unlock();
+            if (got) return copy_to_user(args, &e, sizeof(e)) ? STATUS_SUCCESS : STATUS_ACCESS_VIOLATION;
+            if (timer_ticks() >= until) return STATUS_TIMEOUT;
+            thread_sleep_ms(10);
+        }
+    }
+    ntstatus st;
+    ui_lock();
+    switch (code) {
+    case MUI_CREATE:
+        st = ui_create(p, args);
+        break;
+    case MUI_DESTROY: {
+        struct window *w = app_window(p, (uint32_t)args);
+        if (w == NULL) { st = STATUS_INVALID_HANDLE; break; }
+        remove_window((int)(w - windows));
+        st = STATUS_SUCCESS;
+        break;
+    }
+    case MUI_SET_TITLE: {
+        struct mui_window req;
+        struct window *w;
+        if (!copy_from_user(&req, args, sizeof(req))) { st = STATUS_ACCESS_VIOLATION; break; }
+        if ((w = app_window(p, req.id)) == NULL) { st = STATUS_INVALID_HANDLE; break; }
+        st = read_title(w, req.title, req.title_len) ? STATUS_SUCCESS : STATUS_ACCESS_VIOLATION;
+        if (st == STATUS_SUCCESS) log_event("titulo", w->title);
+        dirty = true;
+        break;
+    }
+    case MUI_SHOW: {
+        struct window *w = app_window(p, (uint32_t)args);
+        if (w == NULL) { st = STATUS_INVALID_HANDLE; break; }
+        int idx = (int)(w - windows);
+        if (args >> 32) {
+            /* Un programa no puede quitarle el frente (y el teclado) a otra
+             * ventana: solo se pone al frente la primera vez que se muestra
+             * o si ya tenía el frente. Si no, se ve detrás; quien usa la PC
+             * la trae con un clic o desde el muelle. */
+            if (!w->shown_once || top_window() == idx) {
+                w->shown_once = true;
+                raise(idx);
+            } else {
+                w->visible = true;
+            }
+        } else {
+            w->visible = false;
+            if (capture == idx) capture = -1;
+        }
+        dirty = true;
+        st = STATUS_SUCCESS;
+        break;
+    }
+    case MUI_PRESENT:
+        st = ui_present(p, args);
+        break;
+    case MUI_INFO: {
+        struct mui_window req;
+        if (!copy_from_user(&req, args, sizeof(req))) { st = STATUS_ACCESS_VIOLATION; break; }
+        if (req.id == 0) {
+            req.x = 0;
+            req.y = TOPBAR_H;
+            req.w = back.w;
+            req.h = back.h - TOPBAR_H - DOCK_H;
+        } else {
+            struct window *w = app_window(p, req.id);
+            if (w == NULL) { st = STATUS_INVALID_HANDLE; break; }
+            struct rect c = content_rect(w);
+            req.x = c.x; req.y = c.y; req.w = c.w; req.h = c.h;
+        }
+        st = copy_to_user(args, &req, sizeof(req)) ? STATUS_SUCCESS : STATUS_ACCESS_VIOLATION;
+        break;
+    }
+    default:
+        st = STATUS_NOT_SUPPORTED;
+        break;
+    }
+    ui_unlock();
+    return st;
+}
+
+void desktop_process_gone(struct process *p) {
+    if (back.px == NULL) return;
+    ui_lock();
+    for (int i = FIXED_WINDOWS; i < MAX_WINDOWS; i++) {
+        if (windows[i].used && windows[i].owner == p) remove_window(i);
+    }
+    ui_unlock();
 }
 
 /* --- Abrir y cerrar --- */
@@ -548,8 +996,12 @@ static bool setup(void) {
     hi->kind = WIN_WELCOME;
     hi->title = "Bienvenida";
     hi->r = (struct rect){ sw / 2 - 230, sh / 2 + 10, 500, 190 };
-    window_count = 3;
-    for (int i = 0; i < window_count; i++) keep_on_screen(&windows[i]);
+    window_count = FIXED_WINDOWS;
+    for (int i = 0; i < FIXED_WINDOWS; i++) {
+        windows[i].used = true;
+        order[i] = i;
+        keep_on_screen(&windows[i]);
+    }
     return true;
 }
 
@@ -572,11 +1024,18 @@ bool desktop_start(void) {
         kprintf("No hay memoria para el escritorio.\n");
         return false;
     }
-    for (int i = 0; i < window_count; i++) {
-        order[i] = (i + 1) % window_count; /* La consola, al frente. */
-        windows[i].visible = true;
+    ui_lock();
+    /* Las ventanas fijas vuelven a verse; las de programas siguen como
+     * estaban. La consola, al frente. */
+    for (int i = 0; i < FIXED_WINDOWS; i++) windows[i].visible = true;
+    int pos = 0;
+    for (int i = 1; i < MAX_WINDOWS; i++) {
+        if (windows[i].used) order[pos++] = i;
     }
-    order[window_count - 1] = 0;
+    order[pos++] = 0;
+    window_count = pos;
+    capture = -1;
+    ui_unlock();
     mouse_set_bounds(back.w, back.h);
     mouse_warp(back.w / 2, back.h / 2);
     struct mouse_state m;

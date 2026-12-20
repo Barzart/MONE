@@ -21,4 +21,11 @@ bool desktop_console_has_focus(void);
 /* La consola escribió algo: hay que volver a dibujar. */
 void desktop_console_changed(void);
 
+/* Llamadas de ventanas de los programas (MUI_*, ver moneui.h). */
+#include <stdint.h>
+struct process;
+int64_t desktop_ui_call(uint32_t code, uint64_t args);
+/* Un programa terminó: se cierran sus ventanas. */
+void desktop_process_gone(struct process *p);
+
 #endif

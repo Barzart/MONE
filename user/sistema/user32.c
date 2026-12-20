@@ -1,12 +1,14 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
-/* user32.dll mínima de MONE, solo con las funciones de texto que usan los
- * programas de consola (cmd.exe, 7-Zip). Cuando MONE tenga gráficos se
- * reemplaza por la user32.dll completa de Wine. */
+/* user32.dll de MONE: las funciones de texto que usan los programas de
+ * consola (cmd.exe, 7-Zip) y, en ventanas.c, las ventanas. */
 #define WINUSERAPI
 #include <windows.h>
 
+void mone_windows_init(void);
+
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved) {
-    (void)inst; (void)reason; (void)reserved;
+    (void)inst; (void)reserved;
+    if (reason == DLL_PROCESS_ATTACH) mone_windows_init();
     return TRUE;
 }
 
@@ -257,8 +259,8 @@ int WINAPIV wsprintfA(LPSTR buf, LPCSTR fmt, ...) {
 
 /* ---- Ventanas: todavía no hay. ---- */
 
-int WINAPI MessageBoxW(HWND w, LPCWSTR text, LPCWSTR caption, UINT type) {
-    (void)w; (void)type;
+/* Si no hay pantalla gráfica, el mensaje va a la consola (ventanas.c). */
+int mone_msgbox_console(LPCWSTR text, LPCWSTR caption) {
     HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
     DWORD done;
     if (caption) { WriteConsoleW(err, caption, lstrlenW(caption), &done, NULL); WriteConsoleW(err, L": ", 2, &done, NULL); }

@@ -1,5 +1,10 @@
 LIBRARY user32.dll
 EXPORTS
+    AdjustWindowRect
+    AdjustWindowRectEx
+    BeginPaint
+    CallWindowProcA
+    CallWindowProcW
     CharLowerBuffW
     CharLowerW
     CharNextA
@@ -10,13 +15,137 @@ EXPORTS
     CharPrevW
     CharUpperBuffW
     CharUpperW
+    ClientToScreen
+    CopyRect
+    CreateWindowExA
+    CreateWindowExW
+    DefWindowProcA
+    DefWindowProcW
+    DestroyIcon
+    DestroyWindow
+    DispatchMessageA
+    DispatchMessageW
+    DrawTextA
+    DrawTextW
+    EnableWindow
+    EndPaint
+    EqualRect
+    FillRect
+    FrameRect
+    GetActiveWindow
+    GetAncestor
+    GetAsyncKeyState
+    GetCapture
+    GetClientRect
+    GetCursorPos
+    GetDC
+    GetDesktopWindow
+    GetDlgCtrlID
+    GetDlgItem
+    GetDlgItemInt
+    GetDlgItemTextA
+    GetDlgItemTextW
+    GetFocus
+    GetForegroundWindow
+    GetKeyState
+    GetMessageA
+    GetMessagePos
+    GetMessageTime
+    GetMessageW
+    GetParent
+    GetPropW
+    GetSysColor
+    GetSysColorBrush
+    GetSystemMetrics
+    GetUpdateRect
+    GetWindow
+    GetWindowDC
+    GetWindowLongA
+    GetWindowLongPtrA
+    GetWindowLongPtrW
+    GetWindowLongW
+    GetWindowRect
+    GetWindowTextA
+    GetWindowTextLengthA
+    GetWindowTextLengthW
+    GetWindowTextW
+    InflateRect
+    IntersectRect
+    InvalidateRect
+    InvalidateRgn
     IsCharAlphaNumericW
     IsCharAlphaW
     IsCharLowerW
     IsCharUpperW
+    IsDialogMessageA
+    IsDialogMessageW
+    IsRectEmpty
+    IsWindow
+    IsWindowEnabled
+    IsWindowVisible
+    KillTimer
+    LoadAcceleratorsW
+    LoadCursorA
+    LoadCursorW
+    LoadIconA
+    LoadIconW
+    LoadImageA
+    LoadImageW
     LoadStringA
     LoadStringW
+    MapWindowPoints
+    MessageBeep
+    MessageBoxA
+    MessageBoxExW
     MessageBoxW
+    MoveWindow
+    OffsetRect
+    PeekMessageA
+    PeekMessageW
+    PostMessageA
+    PostMessageW
+    PostQuitMessage
+    PostThreadMessageW
+    PtInRect
+    RedrawWindow
+    RegisterClassA
+    RegisterClassExA
+    RegisterClassExW
+    RegisterClassW
+    ReleaseCapture
+    ReleaseDC
+    RemovePropW
+    ScreenToClient
+    SendMessageA
+    SendMessageW
+    SetActiveWindow
+    SetCapture
+    SetCursor
+    SetDlgItemInt
+    SetDlgItemTextA
+    SetDlgItemTextW
+    SetFocus
+    SetForegroundWindow
+    SetPropW
+    SetRect
+    SetRectEmpty
+    SetTimer
+    SetWindowLongA
+    SetWindowLongPtrA
+    SetWindowLongPtrW
+    SetWindowLongW
+    SetWindowPos
+    SetWindowTextA
+    SetWindowTextW
+    ShowWindow
+    TranslateAcceleratorW
+    TranslateMessage
+    UnionRect
+    UnregisterClassA
+    UnregisterClassW
+    UpdateWindow
+    ValidateRect
+    WaitMessage
     wsprintfA
     wsprintfW
     wvsprintfA

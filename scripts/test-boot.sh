@@ -18,7 +18,9 @@
 #      otro que abre programas hijos (CreateProcess), y programas reales de
 #      consola: cmd.exe de Wine y 7-Zip (comprimir y extraer),
 #   7. el escritorio: se abre, se arrastra una ventana con el mouse, un clic
-#      trae la consola al frente y se vuelve a la pantalla de texto.
+#      trae la consola al frente, un programa de Windows abre su ventana
+#      (se escribe en ella y se aprietan sus botones) y se vuelve a la
+#      pantalla de texto.
 # Uso: scripts/test-boot.sh <ruta-iso> <ruta-ovmf>
 set -u
 
@@ -281,6 +283,25 @@ probar() {
             # quedó, y de ahí a la consola.
             monitor "$sock" "mouse_move -2000 -2000" "mouse_move -2000 -2000" "mouse_move 100 200" "mouse_button 1" "mouse_button 0"
             esperar "$log" "\[escritorio\] al frente: Consola de MONE" || resultado="FALLO (un clic no trajo la consola al frente)"
+            if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
+                # Un programa de Windows con ventana: escribir en su casilla,
+                # apretar "Saludar" (cambia el título) y luego "Cerrar".
+                teclear "$sock" "esperar ventana.exe"
+                if esperar "$log" "\[escritorio\] ventana nueva: Hola desde Windows"; then
+                    cli=$(grep -a -o "ventana nueva: Hola desde Windows | cliente [0-9]*,[0-9]*" "$log" | head -1 | sed 's/.*cliente //')
+                    cx=${cli%,*}
+                    cy=${cli#*,}
+                    sleep 1
+                    teclear "$sock" "MONE"
+                    monitor "$sock" "mouse_move -2000 -2000" "mouse_move -2000 -2000" "mouse_move $((cx + 280)) $((cy + 63))" "mouse_button 1" "mouse_button 0"
+                    esperar "$log" "\[escritorio\] titulo: ¡Hola, MONE!" || resultado="FALLO (la ventana no recibio el teclado o el clic en Saludar)"
+                    monitor "$sock" "mouse_move 70 166" "mouse_button 1" "mouse_button 0"
+                    esperar "$log" "\[escritorio\] ventana cerrada: ¡Hola, MONE!" || resultado="FALLO (el boton Cerrar no cerro la ventana)"
+                    esperar "$log" "(ventana) termino con codigo 7" || resultado="FALLO (ventana.exe no termino bien)"
+                else
+                    resultado="FALLO (ventana.exe no abrio su ventana)"
+                fi
+            fi
             teclear "$sock" "texto"
             esperar "$log" "De vuelta en la pantalla de texto" || resultado="FALLO (no volvio a la pantalla de texto)"
         else

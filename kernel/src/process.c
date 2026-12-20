@@ -9,6 +9,7 @@
 #include "heap.h"
 #include "pmm.h"
 #include "nt.h"
+#include "desktop.h"
 #include "process.h"
 #include "sched.h"
 #include "vfs.h"
@@ -78,6 +79,7 @@ struct process *process_create(const char *name) {
 
 /* Deja el proceso como terminado sin haber llegado a correr. */
 void process_abort(struct process *p) {
+    desktop_process_gone(p);
     if (p->windows) {
         nt_process_cleanup(p);
     }
@@ -202,6 +204,7 @@ void process_thread_exit(int code) {
         nt_thread_exit(t, last ? (uint32_t)p->exit_code : (uint32_t)code, last);
     }
     if (last) {
+        desktop_process_gone(p); /* Sus ventanas, si abrió alguna. */
         if (p->windows) {
             nt_process_cleanup(p); /* Handles y memoria virtual. */
         }
