@@ -19,6 +19,7 @@ struct item {
     UINT_PTR id;
     HMENU sub;
     WCHAR *text;
+    ULONG_PTR data;      /* dwItemData de MENUITEMINFO. */
 };
 
 struct menu {
@@ -226,6 +227,110 @@ BOOL WINAPI CheckMenuRadioItem(HMENU h, UINT first, UINT last, UINT check, UINT 
     for (int i = a; i <= b; i++) m->items[i].flags &= ~MF_CHECKED;
     m->items[c].flags |= MF_CHECKED;
     return TRUE;
+}
+
+/* ---- MENUITEMINFO: la forma nueva de leer y cambiar opciones ---- */
+
+static int find_info_item(struct menu *m, UINT item, BOOL by_pos) {
+    if (m == NULL) return -1;
+    if (by_pos) return item < (UINT)m->count ? (int)item : -1;
+    for (int i = 0; i < m->count; i++) {
+        if (m->items[i].id == item || ((m->items[i].flags & MF_POPUP) && (UINT_PTR)m->items[i].sub == item)) return i;
+    }
+    return -1;
+}
+
+/* Copia en it lo que pide info (fMask). Con MIIM_TYPE viejo, fType manda. */
+static void apply_info(struct item *it, const MENUITEMINFOW *info) {
+    UINT mask = info->fMask;
+    if (mask & MIIM_TYPE) mask |= MIIM_FTYPE | ((info->fType & (MFT_SEPARATOR | MFT_BITMAP | MFT_OWNERDRAW)) ? 0 : MIIM_STRING);
+    if (mask & MIIM_FTYPE) {
+        it->flags &= ~(MF_SEPARATOR | MF_BITMAP | MF_OWNERDRAW | MFT_RADIOCHECK | MF_MENUBREAK | MF_MENUBARBREAK | MFT_RIGHTJUSTIFY);
+        it->flags |= info->fType & (MF_SEPARATOR | MF_BITMAP | MF_OWNERDRAW | MFT_RADIOCHECK | MF_MENUBREAK | MF_MENUBARBREAK | MFT_RIGHTJUSTIFY);
+    }
+    if (mask & MIIM_STRING) {
+        release(it->text);
+        it->text = dup_w(info->dwTypeData != NULL ? info->dwTypeData : L"");
+    }
+    if (mask & MIIM_STATE) {
+        it->flags &= ~(MF_CHECKED | MF_GRAYED | MF_DISABLED | MF_DEFAULT | MF_HILITE);
+        it->flags |= info->fState & (MF_CHECKED | MF_GRAYED | MF_DISABLED | MF_DEFAULT | MF_HILITE);
+    }
+    if (mask & MIIM_ID) it->id = info->wID;
+    if (mask & MIIM_SUBMENU) {
+        it->sub = info->hSubMenu;
+        if (it->sub != NULL) it->flags |= MF_POPUP; else it->flags &= ~MF_POPUP;
+    }
+    if (mask & MIIM_DATA) it->data = info->dwItemData;
+}
+
+BOOL WINAPI InsertMenuItemW(HMENU h, UINT item, BOOL by_pos, LPCMENUITEMINFOW info) {
+    struct menu *m = M(h);
+    if (m == NULL || info == NULL || m->count >= MAX_ITEMS) return FALSE;
+    int pos = by_pos ? (item >= (UINT)m->count ? m->count : (int)item) : find_info_item(m, item, FALSE);
+    if (pos < 0) pos = m->count;
+    if (!insert(m, pos, MF_STRING, 0, L"")) return FALSE;
+    apply_info(&m->items[pos], info);
+    return TRUE;
+}
+
+BOOL WINAPI SetMenuItemInfoW(HMENU h, UINT item, BOOL by_pos, LPCMENUITEMINFOW info) {
+    struct menu *m = M(h);
+    int i = find_info_item(m, item, by_pos);
+    if (i < 0 || info == NULL) return FALSE;
+    apply_info(&m->items[i], info);
+    return TRUE;
+}
+
+BOOL WINAPI GetMenuItemInfoW(HMENU h, UINT item, BOOL by_pos, LPMENUITEMINFOW info) {
+    struct menu *m = M(h);
+    int i = find_info_item(m, item, by_pos);
+    if (i < 0 || info == NULL) return FALSE;
+    struct item *it = &m->items[i];
+    UINT mask = info->fMask;
+    if (mask & (MIIM_FTYPE | MIIM_TYPE)) {
+        info->fType = it->flags & (MF_SEPARATOR | MF_BITMAP | MF_OWNERDRAW | MFT_RADIOCHECK | MF_MENUBREAK | MF_MENUBARBREAK | MFT_RIGHTJUSTIFY);
+    }
+    if (mask & (MIIM_STRING | MIIM_TYPE)) {
+        int n = it->text != NULL ? wlen(it->text) : 0;
+        if (info->dwTypeData != NULL && info->cch > 0) {
+            lstrcpynW(info->dwTypeData, it->text != NULL ? it->text : L"", (int)info->cch);
+        }
+        info->cch = (UINT)n;
+    }
+    if (mask & MIIM_STATE) info->fState = it->flags & (MF_CHECKED | MF_GRAYED | MF_DISABLED | MF_DEFAULT | MF_HILITE);
+    if (mask & MIIM_ID) info->wID = (UINT)it->id;
+    if (mask & MIIM_SUBMENU) info->hSubMenu = (it->flags & MF_POPUP) ? it->sub : NULL;
+    if (mask & MIIM_CHECKMARKS) { info->hbmpChecked = NULL; info->hbmpUnchecked = NULL; }
+    if (mask & MIIM_DATA) info->dwItemData = it->data;
+    if (mask & MIIM_BITMAP) info->hbmpItem = NULL;
+    return TRUE;
+}
+
+static void info_a_to_w(const MENUITEMINFOA *a, MENUITEMINFOW *w, WCHAR **text) {
+    CopyMemory(w, a, sizeof(*w) < a->cbSize ? sizeof(*w) : a->cbSize);
+    w->cbSize = sizeof(*w);
+    *text = NULL;
+    BOOL string = (a->fMask & MIIM_STRING) || ((a->fMask & MIIM_TYPE) && !(a->fType & (MFT_SEPARATOR | MFT_BITMAP | MFT_OWNERDRAW)));
+    if (string) { *text = a_to_w(a->dwTypeData); w->dwTypeData = *text; }
+}
+
+BOOL WINAPI InsertMenuItemA(HMENU h, UINT item, BOOL by_pos, LPCMENUITEMINFOA info) {
+    if (info == NULL) return FALSE;
+    MENUITEMINFOW w; WCHAR *t;
+    info_a_to_w(info, &w, &t);
+    BOOL ok = InsertMenuItemW(h, item, by_pos, &w);
+    release(t);
+    return ok;
+}
+
+BOOL WINAPI SetMenuItemInfoA(HMENU h, UINT item, BOOL by_pos, LPCMENUITEMINFOA info) {
+    if (info == NULL) return FALSE;
+    MENUITEMINFOW w; WCHAR *t;
+    info_a_to_w(info, &w, &t);
+    BOOL ok = SetMenuItemInfoW(h, item, by_pos, &w);
+    release(t);
+    return ok;
 }
 
 /* ---- La barra de la ventana ---- */
@@ -556,18 +661,77 @@ static const WORD *parse_items(HMENU menu, const WORD *p, const WORD *end, int d
     return p;
 }
 
-HMENU WINAPI LoadMenuIndirectW(const MENUTEMPLATEW *tpl) {
-    /* Sin tamaño conocido: se confía en que el recurso esté bien (hasta 64 KiB). */
-    const WORD *p = (const WORD *)tpl;
-    if (p == NULL || p[0] != 0) return NULL; /* Solo la forma normal (no MENUEX). */
-    const WORD *start = (const WORD *)((const BYTE *)p + 4 + p[1]);
+/* Forma MENUEX (versión 1): cada opción lleva tipo, estado e id de 32
+ * bits, y todo va alineado a 4 bytes desde el principio del recurso. */
+static const BYTE *align4(const BYTE *base, const BYTE *p) {
+    return base + (((size_t)(p - base) + 3) & ~(size_t)3);
+}
+
+static const BYTE *parse_ex(HMENU menu, const BYTE *base, const BYTE *p, const BYTE *end, int depth) {
+    if (depth > MAX_DEPTH) return NULL;
+    for (int guard = 0; guard < MAX_ITEMS; guard++) {
+        p = align4(base, p);
+        if (p + 14 > end) return NULL;
+        DWORD type, state, id;
+        WORD res;
+        CopyMemory(&type, p, 4);
+        CopyMemory(&state, p + 4, 4);
+        CopyMemory(&id, p + 8, 4);
+        CopyMemory(&res, p + 12, 2);
+        p += 14;
+        const WCHAR *text = (const WCHAR *)p;
+        while (p + 1 < end && (p[0] | p[1]) != 0) p += 2;
+        if (p + 1 >= end) return NULL;
+        p += 2;
+        MENUITEMINFOW mi;
+        ZeroMemory(&mi, sizeof(mi));
+        mi.cbSize = sizeof(mi);
+        mi.fMask = MIIM_FTYPE | MIIM_STATE | MIIM_ID;
+        mi.fType = type;
+        mi.fState = state;
+        mi.wID = id;
+        if (!(type & (MFT_SEPARATOR | MFT_BITMAP | MFT_OWNERDRAW))) {
+            mi.fMask |= MIIM_STRING;
+            mi.dwTypeData = (LPWSTR)text;
+        }
+        if (res & 0x01) {
+            p = align4(base, p);
+            if (p + 4 > end) return NULL;
+            p += 4; /* dwHelpId */
+            HMENU sub = CreatePopupMenu();
+            if (sub == NULL) return NULL;
+            p = parse_ex(sub, base, p, end, depth + 1);
+            if (p == NULL) { DestroyMenu(sub); return NULL; }
+            mi.fMask |= MIIM_SUBMENU;
+            mi.hSubMenu = sub;
+        }
+        if (!InsertMenuItemW(menu, (UINT)menu_count(menu), TRUE, &mi)) return NULL;
+        if (res & 0x80) return p;
+    }
+    return p;
+}
+
+static HMENU load_template(const WORD *p, size_t size) {
+    if (p == NULL || size < 4) return NULL;
     HMENU menu = CreateMenu();
     if (menu == NULL) return NULL;
-    if (parse_items(menu, start, (const WORD *)((const BYTE *)p + 65536), 0) == NULL) {
-        DestroyMenu(menu);
-        return NULL;
+    BOOL ok;
+    if (p[0] == 1) {
+        /* MENUEX: p[1] es dónde empiezan las opciones, contado desde p + 4. */
+        if (4u + p[1] > size) ok = FALSE;
+        else ok = parse_ex(menu, (const BYTE *)p, (const BYTE *)p + 4 + p[1], (const BYTE *)p + size, 0) != NULL;
+    } else if (p[0] == 0 && 4u + p[1] <= size) {
+        ok = parse_items(menu, (const WORD *)((const BYTE *)p + 4 + p[1]), (const WORD *)((const BYTE *)p + size), 0) != NULL;
+    } else {
+        ok = FALSE;
     }
+    if (!ok) { DestroyMenu(menu); return NULL; }
     return menu;
+}
+
+HMENU WINAPI LoadMenuIndirectW(const MENUTEMPLATEW *tpl) {
+    /* Sin tamaño conocido: se confía en que el recurso esté bien (hasta 64 KiB). */
+    return load_template((const WORD *)tpl, 65536);
 }
 
 HMENU load_menu_name(HINSTANCE inst, LPCWSTR name) {
@@ -576,14 +740,7 @@ HMENU load_menu_name(HINSTANCE inst, LPCWSTR name) {
     if (res == NULL) return NULL;
     DWORD size = SizeofResource(inst, res);
     const WORD *p = LockResource(LoadResource(inst, res));
-    if (p == NULL || size < 4 || p[0] != 0 || 4u + p[1] > size) return NULL;
-    HMENU menu = CreateMenu();
-    if (menu == NULL) return NULL;
-    if (parse_items(menu, (const WORD *)((const BYTE *)p + 4 + p[1]), (const WORD *)((const BYTE *)p + size), 0) == NULL) {
-        DestroyMenu(menu);
-        return NULL;
-    }
-    return menu;
+    return load_template(p, size);
 }
 
 HMENU WINAPI LoadMenuW(HINSTANCE inst, LPCWSTR name) { return load_menu_name(inst, name); }

@@ -365,10 +365,78 @@ ntstatus nt_NtGetNlsSectionPtr(struct interrupt_frame *f, const uint64_t *a) {
 
 /* --- Directorios de objetos (\KnownDlls...) --- */
 
+/* Solo existe \DosDevices (o \??), donde están las letras de unidad: lo
+ * usa GetLogicalDrives para saber qué unidades hay. MONE tiene una, C:,
+ * que es la raíz de sus archivos. */
+static bool same_ci(const char *a, const char *b) {
+    for (; *a && *b; a++, b++) {
+        char x = (*a >= 'A' && *a <= 'Z') ? (char)(*a + 32) : *a;
+        char y = (*b >= 'A' && *b <= 'Z') ? (char)(*b + 32) : *b;
+        if (x != y) return false;
+    }
+    return *a == *b;
+}
+
+/* NtOpenDirectoryObject(*handle, access, attributes) */
 ntstatus nt_NtOpenDirectoryObject(struct interrupt_frame *f, const uint64_t *a) {
     (void)f;
-    (void)a;
-    return STATUS_OBJECT_NAME_NOT_FOUND;
+    char name[64];
+    if (nt_get_object_name(a[2], name, sizeof(name)) != STATUS_SUCCESS) return STATUS_OBJECT_NAME_NOT_FOUND;
+    if (!same_ci(name, "\\DosDevices") && !same_ci(name, "\\??") && !same_ci(name, "\\GLOBAL??")) {
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+    }
+    struct ntobj *o = kzalloc(sizeof(*o));
+    if (o == NULL) return STATUS_NO_MEMORY;
+    ntobj_init(o, NT_DIRECTORY, NULL);
+    ntstatus st = nt_return_handle(process_current(), o, a[0]);
+    ntobj_unref(o);
+    return st;
+}
+
+/* NtQueryDirectoryObject(handle, buffer, size, single, restart, *context, *ret_size)
+ * Cada entrada es un DIRECTORY_BASIC_INFORMATION (dos UNICODE_STRING de 16
+ * bytes), después una entrada vacía y al final los textos. */
+ntstatus nt_NtQueryDirectoryObject(struct interrupt_frame *f, const uint64_t *a) {
+    (void)f;
+    if (nt_handle_get(process_current(), a[0], NT_DIRECTORY) == NULL) return STATUS_INVALID_HANDLE;
+    static const char *const names[] = { "C:" };
+    static const char *const types[] = { "SymbolicLink" };
+    const uint32_t count = 1;
+    uint32_t size = (uint32_t)a[2];
+    bool single = (a[3] & 0xff) != 0, restart = (a[4] & 0xff) != 0;
+    uint32_t index = 0;
+    if (!restart && a[5] != 0 && !copy_from_user(&index, a[5], 4)) return STATUS_ACCESS_VIOLATION;
+    if (index >= count) return STATUS_NO_MORE_ENTRIES;
+    uint32_t n = single ? 1 : count - index;
+    uint8_t buf[256];
+    memset(buf, 0, sizeof(buf));
+    uint32_t pool = 32 * (n + 1);
+    for (uint32_t i = 0; i < n; i++) {
+        const char *strs[2] = { names[index + i], types[index + i] };
+        for (int k = 0; k < 2; k++) {
+            uint16_t len = 0;
+            while (strs[k][len]) len++;
+            uint8_t *e = buf + 32 * i + 16 * k;
+            uint16_t bytes = (uint16_t)(len * 2);
+            uint16_t max = (uint16_t)(bytes + 2);
+            uint64_t ptr = a[1] + pool;
+            memcpy(e, &bytes, 2);
+            memcpy(e + 2, &max, 2);
+            memcpy(e + 8, &ptr, 8);
+            if (pool + max > sizeof(buf)) return STATUS_BUFFER_TOO_SMALL;
+            for (uint16_t c = 0; c < len; c++) { buf[pool + 2 * c] = (uint8_t)strs[k][c]; buf[pool + 2 * c + 1] = 0; }
+            pool += max;
+        }
+    }
+    if (pool > size) {
+        if (a[6] != 0) put_user32(a[6], pool);
+        return STATUS_BUFFER_TOO_SMALL;
+    }
+    if (!copy_to_user(a[1], buf, pool)) return STATUS_ACCESS_VIOLATION;
+    index += n;
+    if (a[5] != 0) put_user32(a[5], index);
+    if (a[6] != 0) put_user32(a[6], pool);
+    return STATUS_SUCCESS;
 }
 
 ntstatus nt_NtOpenSymbolicLinkObject(struct interrupt_frame *f, const uint64_t *a) {

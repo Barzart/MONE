@@ -207,6 +207,30 @@ int WINAPI MoneFillRect(HDC h, const RECT *r, HBRUSH brush) {
     return 1;
 }
 
+/* Puntos ARGB (alfa en el byte alto, sin premultiplicar) mezclados sobre el
+ * DC: los íconos de las listas de imágenes (comctl32). flags & 1: en gris y
+ * más claros (botón desactivado). */
+BOOL WINAPI MoneDrawPixels(HDC h, int x, int y, int w, int hh, const DWORD *argb, int pitch, DWORD flags) {
+    struct dc *d = getdc(h);
+    if (d == NULL || argb == NULL || w <= 0 || hh <= 0) return FALSE;
+    for (int j = 0; j < hh; j++) {
+        const DWORD *src = argb + (ptrdiff_t)j * pitch;
+        for (int i = 0; i < w; i++) {
+            DWORD c = src[i];
+            unsigned a = c >> 24;
+            if (a == 0) continue;
+            if (flags & 1) {
+                unsigned g = (((c >> 16) & 0xff) * 30 + ((c >> 8) & 0xff) * 59 + (c & 0xff) * 11) / 100;
+                g = 128 + g / 2;
+                c = (g << 16) | (g << 8) | g;
+                a = a / 2;
+            }
+            blend_dot(d, x + i, y + j, c & 0xffffff, a);
+        }
+    }
+    return TRUE;
+}
+
 /* ---- Objetos ---- */
 
 HGDIOBJ WINAPI GetStockObject(int i) {
@@ -459,6 +483,14 @@ BOOL WINAPI ExtTextOutW(HDC h, int x, int y, UINT options, const RECT *rect, LPC
     if (d == NULL) return FALSE;
     if ((options & ETO_OPAQUE) && rect != NULL) fill(d, rect->left, rect->top, rect->right, rect->bottom, px(d->bk));
     if (s == NULL) return n == 0;
+    if ((options & ETO_CLIPPED) && rect != NULL) {
+        /* Nada del texto sale del rectángulo: se achica el recorte un rato. */
+        RECT saved = d->clip, r = { rect->left + d->ox, rect->top + d->oy, rect->right + d->ox, rect->bottom + d->oy };
+        intersect(&d->clip, &saved, &r);
+        BOOL ok = ExtTextOutW(h, x, y, options & ~(ETO_CLIPPED | ETO_OPAQUE), NULL, s, n, dx);
+        d->clip = saved;
+        return ok;
+    }
     const struct letra *l = dc_letra(d);
     int total = 0, lh = line_height(l);
     if (dx == NULL) total = text_width(l, s, n);

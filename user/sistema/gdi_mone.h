@@ -19,4 +19,8 @@ int WINAPI MoneTextWidth(HFONT f, LPCWSTR s, int n);
 /* Alto de una línea de texto con la letra f (NULL: la del sistema). */
 int WINAPI MoneFontHeight(HFONT f);
 
+/* Puntos ARGB (alfa arriba, sin premultiplicar), pitch puntos por fila,
+ * mezclados sobre el DC en (x, y). flags & 1: en gris (desactivado). */
+BOOL WINAPI MoneDrawPixels(HDC dc, int x, int y, int w, int h, const DWORD *argb, int pitch, DWORD flags);
+
 #endif

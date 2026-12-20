@@ -324,6 +324,51 @@ BOOL WINAPI UnregisterClassA(LPCSTR name, HINSTANCE inst) {
     return ok;
 }
 
+BOOL WINAPI GetClassInfoExW(HINSTANCE inst, LPCWSTR name, LPWNDCLASSEXW out) {
+    struct wclass *c = find_class(name, inst);
+    if (c == NULL || out == NULL) {
+        SetLastError(ERROR_CLASS_DOES_NOT_EXIST);
+        return FALSE;
+    }
+    out->style = c->style;
+    out->lpfnWndProc = c->proc;
+    out->cbClsExtra = 0;
+    out->cbWndExtra = c->extra;
+    out->hInstance = c->inst;
+    out->hIcon = c->icon;
+    out->hCursor = c->cursor;
+    out->hbrBackground = c->background;
+    out->lpszMenuName = c->menu_name;
+    out->lpszClassName = IS_INTRESOURCE(name) ? name : c->name;
+    out->hIconSm = NULL;
+    return c->atom;
+}
+
+BOOL WINAPI GetClassInfoW(HINSTANCE inst, LPCWSTR name, LPWNDCLASSW out) {
+    WNDCLASSEXW ex;
+    ZeroMemory(&ex, sizeof(ex));
+    ex.cbSize = sizeof(ex);
+    if (out == NULL || !GetClassInfoExW(inst, name, &ex)) return FALSE;
+    out->style = ex.style;
+    out->lpfnWndProc = ex.lpfnWndProc;
+    out->cbClsExtra = ex.cbClsExtra;
+    out->cbWndExtra = ex.cbWndExtra;
+    out->hInstance = ex.hInstance;
+    out->hIcon = ex.hIcon;
+    out->hCursor = ex.hCursor;
+    out->hbrBackground = ex.hbrBackground;
+    out->lpszMenuName = ex.lpszMenuName;
+    out->lpszClassName = ex.lpszClassName;
+    return TRUE;
+}
+
+int WINAPI GetClassNameW(HWND h, LPWSTR buf, int n) {
+    struct wnd *w = W(h);
+    if (w == NULL || buf == NULL || n <= 0) return 0;
+    lstrcpynW(buf, w->cls->name, n);
+    return wlen(buf);
+}
+
 HCURSOR WINAPI LoadCursorW(HINSTANCE inst, LPCWSTR name) { (void)inst; (void)name; return (HCURSOR)(ULONG_PTR)0x10001; }
 HCURSOR WINAPI LoadCursorA(HINSTANCE inst, LPCSTR name) { (void)inst; (void)name; return (HCURSOR)(ULONG_PTR)0x10001; }
 HICON WINAPI LoadIconW(HINSTANCE inst, LPCWSTR name) { (void)inst; (void)name; return (HICON)(ULONG_PTR)0x10003; }
@@ -838,6 +883,27 @@ HWND WINAPI SetCapture(HWND h) { HWND old = capture ? capture->handle : NULL; ca
 BOOL WINAPI ReleaseCapture(void) { capture = NULL; return TRUE; }
 HWND WINAPI GetCapture(void) { return capture ? capture->handle : NULL; }
 
+/* Cambiar de madre (por ejemplo, un control que una barra "rebar" toma
+ * como banda). Solo entre hijas: una principal no pasa a ser hija. */
+HWND WINAPI SetParent(HWND h, HWND parent_h) {
+    struct wnd *w = W(h), *np = W(parent_h);
+    if (w == NULL || w->parent == NULL || np == NULL || np == w) return NULL;
+    for (struct wnd *p = np; p != NULL; p = p->parent) if (p == w) return NULL; /* Sin ciclos. */
+    struct wnd *old = w->parent;
+    unlink_child(w);
+    w->next = NULL;
+    w->parent = np;
+    struct wnd **link = &np->child;
+    while (*link != NULL) link = &(*link)->next;
+    *link = w;
+    InvalidateRect(old->handle, NULL, TRUE);
+    InvalidateRect(np->handle, NULL, TRUE);
+    return old->handle;
+}
+
+BOOL WINAPI IsZoomed(HWND h) { (void)h; return FALSE; }
+BOOL WINAPI IsIconic(HWND h) { struct wnd *w = W(h); return w != NULL && w->parent == NULL && !(w->style & WS_VISIBLE); }
+
 HWND WINAPI GetParent(HWND h) {
     struct wnd *w = W(h);
     if (w == NULL) return NULL;
@@ -1107,6 +1173,17 @@ static LRESULT def_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, BOOL ansi) {
     case WM_SYSCOMMAND: if ((wp & 0xfff0) == SC_CLOSE) wsend(w, w->ansi, WM_CLOSE, 0, 0); return 0;
     case WM_CTLCOLORSTATIC: case WM_CTLCOLORBTN: case WM_CTLCOLOREDIT: return 0;
     case WM_MOUSEACTIVATE: return MA_ACTIVATE;
+    case WM_RBUTTONUP: {
+        /* Clic derecho soltado: se pide el menú contextual. */
+        POINT p = { (short)LOWORD(lp), (short)HIWORD(lp) };
+        ClientToScreen(h, &p);
+        wsend(w, ansi, WM_CONTEXTMENU, (WPARAM)h, MAKELPARAM(p.x, p.y));
+        return 0;
+    }
+    case WM_CONTEXTMENU: case WM_MOUSEWHEEL:
+        /* Lo que una hija no atiende lo ve su madre. */
+        if (w->parent != NULL) return wsend(w->parent, w->parent->ansi, msg, wp, lp);
+        return 0;
     case WM_SETCURSOR: return FALSE;
     case WM_GETMINMAXINFO: return 0;
     }
@@ -1118,15 +1195,33 @@ LRESULT WINAPI DefWindowProcA(HWND h, UINT msg, WPARAM wp, LPARAM lp) { return d
 
 /* ---- Controles ---- */
 
-static void draw_text_line(HDC dc, LPCWSTR t, const RECT *r, UINT align) {
+static int text_w(HDC dc, LPCWSTR s, int n);
+
+/* Una línea de texto en r. Sin DT_NOCLIP, nada sale de clip; con
+ * DT_*_ELLIPSIS, si no cabe se corta y termina en "...". */
+static void draw_text_line(HDC dc, LPCWSTR t, const RECT *r, UINT align, UINT fmt, const RECT *clip) {
     SIZE sz;
     int n = wlen(t);
+    WCHAR cut[520];
     GetTextExtentPoint32W(dc, t, n, &sz);
+    int width = r->right - r->left;
+    if ((fmt & (DT_END_ELLIPSIS | DT_PATH_ELLIPSIS | DT_WORD_ELLIPSIS)) && sz.cx > width && n < 512) {
+        int k = n;
+        int dots = text_w(dc, L"...", 3);
+        while (k > 0 && text_w(dc, t, k) + dots > width) k--;
+        CopyMemory(cut, t, (size_t)k * sizeof(WCHAR));
+        lstrcpyW(cut + k, L"...");
+        t = cut;
+        n = k + 3;
+        GetTextExtentPoint32W(dc, t, n, &sz);
+    }
     int x = r->left, y = r->top + (r->bottom - r->top - sz.cy) / 2;
     if (align == DT_CENTER) x = r->left + (r->right - r->left - sz.cx) / 2;
     else if (align == DT_RIGHT) x = r->right - sz.cx;
-    TextOutW(dc, x, y, t, n);
+    if (fmt & DT_NOCLIP) TextOutW(dc, x, y, t, n);
+    else ExtTextOutW(dc, x, y, ETO_CLIPPED, clip, t, (UINT)n, NULL);
 }
+
 
 /* El fondo de un control: lo que diga su madre con WM_CTLCOLOR*, o el de
  * la clase de la madre. */
@@ -1203,7 +1298,7 @@ static LRESULT CALLBACK button_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             }
             RECT t = { s + 6, 0, r.right, r.bottom };
             SetTextColor(dc, GetSysColor(disabled ? COLOR_GRAYTEXT : COLOR_BTNTEXT));
-            draw_text_line(dc, w->text, &t, DT_LEFT);
+            draw_text_line(dc, w->text, &t, DT_LEFT, DT_NOCLIP, NULL);
         } else {
             FillRect(dc, &r, control_brush(w, dc, WM_CTLCOLORBTN));
             HBRUSH face = CreateSolidBrush(w->pressed ? RGB(204, 228, 247) : RGB(225, 225, 225));
@@ -1214,7 +1309,7 @@ static LRESULT CALLBACK button_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             BOOL strong = focus == w || type == BS_DEFPUSHBUTTON;
             FrameRect(dc, &r, GetSysColorBrush(strong || w->pressed ? COLOR_HIGHLIGHT : COLOR_BTNSHADOW));
             SetTextColor(dc, GetSysColor(disabled ? COLOR_GRAYTEXT : COLOR_BTNTEXT));
-            draw_text_line(dc, w->text, &r, DT_CENTER);
+            draw_text_line(dc, w->text, &r, DT_CENTER, DT_NOCLIP, NULL);
         }
         EndPaint(h, &ps);
         return 0;
@@ -1330,7 +1425,7 @@ int WINAPI DrawTextW(HDC dc, LPCWSTR text, int n, LPRECT r, UINT fmt) {
         RECT lr = { r->left, y, r->right, y + lh };
         if (single && (fmt & DT_VCENTER)) { lr.top = r->top + (r->bottom - r->top - lh) / 2; lr.bottom = lr.top + lh; }
         if (single && (fmt & DT_BOTTOM)) { lr.top = r->bottom - lh; lr.bottom = r->bottom; }
-        if (!(fmt & DT_CALCRECT)) draw_text_line(dc, line, &lr, (fmt & DT_CENTER) ? DT_CENTER : (fmt & DT_RIGHT) ? DT_RIGHT : DT_LEFT);
+        if (!(fmt & DT_CALCRECT)) draw_text_line(dc, line, &lr, (fmt & DT_CENTER) ? DT_CENTER : (fmt & DT_RIGHT) ? DT_RIGHT : DT_LEFT, fmt, r);
         y += lh;
         heights += lh;
         lines++;
@@ -1432,6 +1527,41 @@ static struct wnd *hit(struct wnd *w, int x, int y) {
     return hit(found, x, y);
 }
 
+/* La ventana bajo un punto de la pantalla: primero la activa, después las
+ * demás principales de este programa. */
+static HWND point_in(struct wnd *t, POINT p) {
+    refresh_position(t);
+    int x = p.x - t->rect.left, y = p.y - (t->rect.top - t->menu_h);
+    if (x < 0 || y < 0 || x >= t->bw || y >= t->bh) return NULL;
+    return hit(t, x, y)->handle;
+}
+
+HWND WINAPI WindowFromPoint(POINT p) {
+    HWND r = active_top != NULL ? point_in(active_top, p) : NULL;
+    for (int i = 0; r == NULL && i < MAX_WINDOWS; i++) {
+        struct wnd *t = handles[i];
+        if (t != NULL && t->parent == NULL && t != active_top && (t->style & WS_VISIBLE)) r = point_in(t, p);
+    }
+    return r;
+}
+
+HWND WINAPI ChildWindowFromPointEx(HWND parent, POINT p, UINT flags) {
+    struct wnd *w = W(parent);
+    if (w == NULL) return NULL;
+    RECT client = { 0, 0, w->rect.right - w->rect.left, w->rect.bottom - w->rect.top };
+    if (!PtInRect(&client, p)) return NULL;
+    struct wnd *found = NULL;
+    for (struct wnd *c = w->child; c != NULL; c = c->next) {
+        if ((flags & CWP_SKIPINVISIBLE) && !(c->style & WS_VISIBLE)) continue;
+        if ((flags & CWP_SKIPDISABLED) && (c->style & WS_DISABLED)) continue;
+        if ((flags & CWP_SKIPTRANSPARENT) && (c->exstyle & WS_EX_TRANSPARENT)) continue;
+        if (PtInRect(&c->rect, p)) found = c;
+    }
+    return found ? found->handle : parent;
+}
+
+HWND WINAPI ChildWindowFromPoint(HWND parent, POINT p) { return ChildWindowFromPointEx(parent, p, CWP_ALL); }
+
 /* Teclas apretadas (bit 0x80) y alternadas (bit 1), para GetKeyState. */
 static BYTE keystate[256];
 
@@ -1480,6 +1610,23 @@ static void translate(const struct mui_event *e) {
         UINT msg = WM_MOUSEMOVE;
         if (e->type == MUI_EV_DOWN) {
             msg = e->code == MUI_BUTTON_LEFT ? WM_LBUTTONDOWN : e->code == MUI_BUTTON_RIGHT ? WM_RBUTTONDOWN : WM_MBUTTONDOWN;
+            /* Doble clic: dos clics seguidos y cerca, en una ventana cuya
+             * clase lo pide (CS_DBLCLKS). */
+            static HWND last_h;
+            static UINT last_msg;
+            static DWORD last_time;
+            static POINT last_at;
+            DWORD now = GetTickCount();
+            if (t->handle == last_h && msg == last_msg && now - last_time <= GetDoubleClickTime()
+                && cursor.x - last_at.x <= 4 && last_at.x - cursor.x <= 4 && cursor.y - last_at.y <= 4 && last_at.y - cursor.y <= 4 && (t->cls->style & CS_DBLCLKS)) {
+                msg = msg == WM_LBUTTONDOWN ? WM_LBUTTONDBLCLK : msg == WM_RBUTTONDOWN ? WM_RBUTTONDBLCLK : WM_MBUTTONDBLCLK;
+                last_h = NULL;
+            } else {
+                last_h = t->handle;
+                last_msg = msg;
+                last_time = now;
+                last_at = cursor;
+            }
         } else if (e->type == MUI_EV_UP) {
             msg = e->code == MUI_BUTTON_LEFT ? WM_LBUTTONUP : e->code == MUI_BUTTON_RIGHT ? WM_RBUTTONUP : WM_MBUTTONUP;
         }
