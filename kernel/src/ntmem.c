@@ -16,6 +16,7 @@
 #include "pe.h"
 #include "pmm.h"
 #include "process.h"
+#include "random.h"
 #include "sched.h"
 #include "usercopy.h"
 #include "vmm.h"
@@ -68,9 +69,9 @@ static bool range_free(struct process *p, uint64_t base, uint64_t size) {
     return true;
 }
 
-static uint64_t find_free(struct process *p, uint64_t size, bool top_down) {
+static uint64_t find_free_from(struct process *p, uint64_t size, bool top_down, uint64_t start) {
     uint64_t best = 0;
-    uint64_t gap_start = NT_USER_MIN;
+    uint64_t gap_start = start;
     for (struct uvm_region *r = p->regions;; r = r->next) {
         uint64_t gap_end = r != NULL ? r->base : NT_USER_MAX;
         uint64_t lo = align_up(gap_start, NT_ALLOC_GRANULARITY);
@@ -79,9 +80,16 @@ static uint64_t find_free(struct process *p, uint64_t size, bool top_down) {
             best = align_down(gap_end - size, NT_ALLOC_GRANULARITY);
         }
         if (r == NULL) break;
-        gap_start = r->base + r->size;
+        if (r->base + r->size > gap_start) gap_start = r->base + r->size;
     }
     return best;
+}
+
+/* Busca hueco desde un punto al azar del proceso (ASLR "de abajo hacia
+ * arriba", como Windows); si no hay, desde el principio. */
+static uint64_t find_free(struct process *p, uint64_t size, bool top_down) {
+    uint64_t base = find_free_from(p, size, top_down, NT_USER_MIN + p->aslr_bottom);
+    return base != 0 ? base : find_free_from(p, size, top_down, NT_USER_MIN);
 }
 
 struct uvm_region *uvm_reserve(struct process *p, uint64_t base, uint64_t size, uint32_t type,
@@ -205,6 +213,33 @@ bool uvm_read(struct process *p, uint64_t va, void *dst, size_t n) {
 
 /* --- Imágenes --- */
 
+/* ASLR: un .exe o .dll que admite moverse (DYNAMIC_BASE, con sus
+ * reubicaciones) va a una base al azar en cada proceso, así un atacante no
+ * sabe de antemano dónde está su código. Los de "alta entropía" pueden ir
+ * en cualquier parte de los 128 TiB; los demás, por debajo de 2 GiB, porque
+ * algunos programas viejos guardan direcciones en 32 bits. */
+static struct uvm_region *reserve_random_image(struct process *p, const uint8_t *file, size_t size,
+                                               uint32_t isize) {
+    uint16_t characteristics = 0, dll_characteristics = 0;
+    if (!pe_image_flags(file, size, &characteristics, &dll_characteristics)) return NULL;
+    if (!(dll_characteristics & 0x0040) || (characteristics & 0x0001) || !pe_has_relocations(file, size)) {
+        return NULL; /* Sin DYNAMIC_BASE o sin reubicaciones: a su base fija. */
+    }
+    bool high = (dll_characteristics & 0x0020) && (characteristics & 0x0020);
+    uint64_t lo = high ? 0x100000000ULL : 0x10000000ULL;
+    uint64_t hi = high ? 0x7ff000000000ULL : 0x70000000ULL;
+    if (isize >= hi - lo) return NULL;
+    uint64_t slots = (hi - lo - isize) / NT_ALLOC_GRANULARITY;
+    for (int tries = 0; tries < 16; tries++) {
+        uint64_t r;
+        random_bytes(&r, sizeof(r));
+        uint64_t base = lo + (r % slots) * NT_ALLOC_GRANULARITY;
+        struct uvm_region *reg = uvm_reserve(p, base, isize, MEM_IMAGE, PAGE_EXECUTE_WRITECOPY, false);
+        if (reg != NULL) return reg;
+    }
+    return NULL;
+}
+
 ntstatus uvm_map_image(struct process *p, const uint8_t *file, size_t size, uint64_t *base,
                        uint64_t *image_size, struct nt_section *section) {
     uint32_t isize = pe_image_size(file, size);
@@ -212,7 +247,8 @@ ntstatus uvm_map_image(struct process *p, const uint8_t *file, size_t size, uint
     if (isize == 0) return STATUS_INVALID_IMAGE_FORMAT;
     uint64_t want = *base != 0 ? *base : preferred;
     struct uvm_region *r = NULL;
-    if (want != 0 && (want & (NT_ALLOC_GRANULARITY - 1)) == 0) {
+    if (*base == 0) r = reserve_random_image(p, file, size, isize);
+    if (r == NULL && want != 0 && (want & (NT_ALLOC_GRANULARITY - 1)) == 0) {
         r = uvm_reserve(p, want, isize, MEM_IMAGE, PAGE_EXECUTE_WRITECOPY, false);
     }
     if (r == NULL && *base == 0) {

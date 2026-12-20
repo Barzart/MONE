@@ -16,6 +16,7 @@
 #include "rtc.h"
 #include "sched.h"
 #include "timer.h"
+#include "security.h"
 #include "vfs.h"
 
 #define LINE_MAX 256
@@ -118,6 +119,7 @@ static void cmd_help(void) {
             "  pci                 lista los dispositivos PCI\n"
             "  ps                  lista hilos y procesos\n"
             "  memoria             muestra el uso de memoria\n"
+            "  seguridad           muestra las protecciones contra ataques\n"
             "  tiempo              tiempo desde el arranque\n"
             "  rastreo             muestra (o deja de mostrar) las llamadas\n"
             "                      de los programas de Windows\n"
@@ -516,6 +518,19 @@ static void cmd_memory(void) {
     kprintf("  Monticulo del kernel: %lu KiB\n", heap_size() / 1024);
 }
 
+static void cmd_security(void) {
+    static const char *const estado[] = { "no disponible en este procesador", "activo" };
+    kprintf("Protecciones de MONE:\n");
+    kprintf("  SMEP (el kernel no ejecuta codigo de programas):  %s\n", estado[security_smep()]);
+    kprintf("  SMAP (el kernel no toca memoria de programas):    %s\n", estado[security_smap()]);
+    kprintf("  UMIP (los programas no ven tablas del kernel):    %s\n", estado[security_umip()]);
+    kprintf("  Memoria de datos no ejecutable (NX):              activo\n");
+    kprintf("  Pila del kernel protegida:                        activo\n");
+    kprintf("  Direcciones al azar (ASLR) en .exe, .dll y pilas: activo\n");
+    kprintf("  Kernel en direccion al azar (KASLR):              activo\n");
+    kprintf("  /sistema protegido contra cambios:                activo\n");
+}
+
 static void cmd_uptime(void) {
     uint64_t s = timer_ticks() / TIMER_HZ;
     kprintf("  %lu h %lu min %lu s desde el arranque (%lu cambios de contexto)\n",
@@ -542,6 +557,8 @@ static void execute(char *line) {
         cmd_run(args, true);
     } else if (str_eq(line, "ps")) {
         cmd_ps();
+    } else if (str_eq(line, "seguridad")) {
+        cmd_security();
     } else if (str_eq(line, "memoria")) {
         cmd_memory();
     } else if (str_eq(line, "tiempo")) {

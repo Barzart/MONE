@@ -17,6 +17,8 @@
 #      archivos, un programa con varios hilos, otro que usa el registro y
 #      otro que abre programas hijos (CreateProcess), y programas reales de
 #      consola: cmd.exe de Wine y 7-Zip (comprimir y extraer),
+#   6b. seguridad (etapa 7b): ningún programa ni la consola puede cambiar
+#      /sistema, y las direcciones cambian en cada ejecución (ASLR),
 #   7. el escritorio: se abre, se arrastra una ventana con el mouse, un clic
 #      trae la consola al frente, un programa de Windows abre su ventana
 #      (se escribe en ella y se aprietan sus botones), otro con menú,
@@ -137,6 +139,10 @@ probar() {
     nombre="$1"
     disco="$2"
     shift 2
+    # SOLO=<nombre> prueba solo esa configuración (útil al depurar).
+    if [ -n "${SOLO:-}" ] && [ "$SOLO" != "$nombre" ]; then
+        return 0
+    fi
     log="build/serial-$nombre.log"
     sock="build/monitor-$nombre.sock"
     copia="build/prueba-$nombre.img"
@@ -223,6 +229,24 @@ probar() {
         teclear "$sock" "esperar padre.exe"
         esperar "$log" "Procesos: todo correcto" || resultado="FALLO (un programa no pudo abrir otros)"
         esperar "$log" "(padre) termino con codigo 0" || resultado="FALLO (padre.exe)"
+    fi
+    if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
+        # Etapa 7b: /sistema no se puede cambiar, y el programa y kernel32
+        # quedan en otra dirección en cada ejecución (ASLR).
+        teclear "$sock" "esperar seguro.exe"
+        esperar "$log" "Protecciones: OK" || resultado="FALLO (un programa pudo cambiar /sistema)"
+        esperar "$log" "(seguro) termino con codigo 0" || resultado="FALLO (seguro.exe)"
+        teclear "$sock" "esperar seguro.exe"
+        esperar_n "$log" "(seguro) termino con codigo 0" 2 || resultado="FALLO (seguro.exe, segunda vez)"
+        bases=$(grep -a "Base del programa:" "$log" | tr -d '\r' | sort -u | wc -l)
+        kbases=$(grep -a "Base de kernel32:" "$log" | tr -d '\r' | sort -u | wc -l)
+        if [ "$resultado" = "OK" ] && { [ "$bases" -lt 2 ] || [ "$kbases" -lt 2 ]; }; then
+            resultado="FALLO (las direcciones no cambian entre ejecuciones: sin ASLR)"
+        fi
+        teclear "$sock" "escribir /sistema/intruso.txt hola"
+        esperar "$log" "protegido contra cambios" || resultado="FALLO (la consola pudo escribir en /sistema)"
+        teclear "$sock" "seguridad"
+        esperar "$log" "/sistema protegido contra cambios" || resultado="FALLO (comando seguridad)"
     fi
     if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
         teclear "$sock" "esperar cmd.exe /c ver"
@@ -432,9 +456,12 @@ SUMA_PLAN=$(python3 -c "import zlib;print('%08x' % zlib.crc32(open('docs/plan.md
 SUMA_FRAGMENTADO=$(python3 scripts/make-ntfs-disk.py --sumas | cut -d" " -f1)
 
 NTFS=build/disco-ntfs.img probar bios-mbr-ntfs build/disco-mbr.img -m 512M
-probar uefi-gpt build/disco-gpt.img -m 512M -bios "$OVMF"
+# Procesador con las protecciones SMEP, SMAP y UMIP (etapa 7b); las demás
+# configuraciones prueban un procesador sin ellas.
+CPU_SEGURO="qemu64,+smep,+smap,+umip,+rdrand"
+probar uefi-gpt build/disco-gpt.img -m 512M -bios "$OVMF" -cpu "$CPU_SEGURO"
 probar uefi-nvme-gpt nvme:build/disco-gpt.img -m 512M -bios "$OVMF"
-probar bios-4cpu-4g-gpt build/disco-gpt.img -m 4G -smp 4
+probar bios-4cpu-4g-gpt build/disco-gpt.img -m 4G -smp 4 -cpu "$CPU_SEGURO"
 probar bios-sin-disco - -m 512M
 
 exit "$fallos"

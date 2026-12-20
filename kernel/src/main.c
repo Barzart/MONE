@@ -34,6 +34,7 @@
 #include "timer.h"
 #include "vfs.h"
 #include "vmm.h"
+#include "security.h"
 
 /* Peticiones al cargador Limine. */
 __attribute__((used, section(".limine_requests")))
@@ -150,7 +151,9 @@ static void self_test_processes(void) {
     kprintf("Procesos: OK (%lu cambios de contexto)\n", sched_switches() - switches_before);
 }
 
-void kmain(void) {
+/* Sin protección de pila: aquí se elige su valor secreto, y kmain nunca vuelve. */
+__attribute__((no_stack_protector)) void kmain(void) {
+    security_early_init();
     if (framebuffer_request.response != NULL
      && framebuffer_request.response->framebuffer_count > 0) {
         console_init_framebuffer(framebuffer_request.response->framebuffers[0]);
@@ -192,6 +195,9 @@ void kmain(void) {
              kernel_address_request.response->virtual_base,
              fb_virt, fb_size);
     heap_init();
+    security_init();
+    kprintf("Seguridad: kernel en %016lx (direccion al azar en cada arranque)\n",
+            kernel_address_request.response->virtual_base);
     kprintf("Memoria: %lu MiB de RAM, %lu MiB libres, tablas de paginas propias\n",
             (uint64_t)(pmm_total_pages() * PAGE_SIZE / (1024 * 1024)),
             (uint64_t)(pmm_free_pages() * PAGE_SIZE / (1024 * 1024)));

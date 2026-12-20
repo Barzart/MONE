@@ -177,6 +177,7 @@ const char *fat_error_text(int err) {
     case FAT_ERR_TOO_BIG:   return "el archivo seria demasiado grande para FAT";
     case FAT_ERR_INVALID:   return "operacion no valida";
     case FAT_ERR_READ_ONLY: return "el disco es de solo lectura";
+    case FAT_ERR_PROTECTED: return "es parte del sistema y esta protegido contra cambios";
     default:                return "error desconocido";
     }
 }

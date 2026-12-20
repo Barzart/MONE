@@ -70,4 +70,9 @@ int vfs_truncate(struct vfs_file *f, uint64_t size);
 uint64_t vfs_size(struct vfs_file *f);
 void vfs_close(struct vfs_file *f);
 
+/* ¿La ruta está dentro de /sistema? Esa carpeta (las DLL, cmd.exe, la
+ * letra) es de solo lectura para todos mientras MONE funciona: así ningún
+ * programa puede reemplazar una pieza del sistema por otra con trampa. */
+bool vfs_is_system_path(const char *path);
+
 #endif

@@ -134,7 +134,17 @@ El plan completo (arquitectura, etapas, herramientas, licencia y comparación co
   - El kernel dice qué unidades hay (`NtQueryDirectoryObject`), para que `GetLogicalDrives` encuentre C:.
   - La prueba automática abre `ejemplo.7z` con el administrador, extrae todo con F5, lo cierra con el botón rojo y revisa el archivo extraído.
 
-Siguiente según el plan: más programas de Windows grandes y, al final, MONE 0.1 en USB.
+- **Etapa 7b, parte 1: protección de la memoria.** Para que sea difícil atacar MONE aunque un programa o el kernel tengan un error.
+  - El procesador vigila al kernel: con **SMEP** el kernel nunca ejecuta código de un programa, con **SMAP** no puede leer ni escribir la memoria de un programa salvo en las copias revisadas, y con **UMIP** los programas no pueden ver dónde están las tablas del kernel. Se activan solas si el procesador las tiene (casi todas las PC desde 2014).
+  - **Direcciones al azar (ASLR):** cada `.exe` y `.dll` que lo admite va a una dirección distinta en cada ejecución, igual que la pila y la memoria de los programas. El kernel también va a una dirección al azar en cada arranque (**KASLR**). Así un atacante no sabe dónde está lo que quiere atacar.
+  - **Pila protegida:** el kernel se compila con un valor secreto en la pila de cada función; si un desbordamiento lo pisa, MONE se detiene antes de que el atacante tome el control.
+  - El kernel ya no usa nunca directamente un puntero de un programa: los datos pasan por un búfer del kernel (antes, un programa con dos hilos podía hacer caer el sistema).
+  - **`/sistema` protegido:** ningún programa ni la consola puede crear, cambiar, borrar ni renombrar nada en `/sistema` (las DLL, `cmd.exe`, la letra), ni llegar con trucos como `/programas/../sistema`. Leer sí se puede.
+  - Comando nuevo `seguridad`: muestra qué protecciones están activas.
+  - La prueba automática corre `seguro.exe` dos veces: comprueba que no puede tocar `/sistema` y que el programa y `kernel32.dll` quedan en direcciones distintas cada vez. Dos de las configuraciones de prueba usan un procesador con SMEP, SMAP y UMIP.
+  - `SECURITY.md` explica cómo avisar de un fallo de seguridad en privado.
+
+Siguiente según el plan: el resto de la etapa 7b (usuarios con contraseña, aislar las apps) y, al final, MONE 0.1 en USB.
 
 ## Compilar y probar
 

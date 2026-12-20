@@ -9,11 +9,14 @@ PHDRS
     text            PT_LOAD FLAGS(0x05);
     rodata          PT_LOAD FLAGS(0x04);
     data            PT_LOAD FLAGS(0x06);
+    dynamic         PT_DYNAMIC FLAGS(0x06);
 }
 
 SECTIONS
 {
-    /* El protocolo Limine carga el kernel en los 2 GiB superiores. */
+    /* El protocolo Limine carga el kernel en los 2 GiB superiores. Es un
+     * ejecutable PIE: Limine lo corre a una dirección al azar (KASLR) y
+     * aplica las reubicaciones de .rela.dyn. */
     . = 0xffffffff80000000;
     __kernel_start = .;
 
@@ -37,6 +40,8 @@ SECTIONS
     . = ALIGN(CONSTANT(MAXPAGESIZE));
     __data_start = .;
     .data : { *(.data .data.*) } :data
+    .dynamic : { *(.dynamic) } :data :dynamic
+    .rela.dyn : { *(.rela.dyn .rela.*) } :data
     .bss  : { *(.bss .bss.*) *(COMMON) } :data
     __data_end = .;
 

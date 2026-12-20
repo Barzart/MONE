@@ -71,6 +71,7 @@ static ntstatus vfs_status(int err) {
     case FAT_ERR_FULL:      return STATUS_DISK_FULL;
     case FAT_ERR_BAD_NAME:  return STATUS_OBJECT_NAME_INVALID;
     case FAT_ERR_READ_ONLY: return STATUS_ACCESS_DENIED;
+    case FAT_ERR_PROTECTED: return STATUS_ACCESS_DENIED;
     case FAT_ERR_INVALID:   return STATUS_INVALID_PARAMETER;
     default:                return STATUS_UNSUCCESSFUL;
     }
@@ -242,6 +243,10 @@ static ntstatus create_file(uint64_t out, uint32_t access, uint64_t attr, uint64
                 goto out;
             }
         }
+    }
+    if ((options & FILE_DELETE_ON_CLOSE) && vfs_is_system_path(path)) {
+        st = STATUS_ACCESS_DENIED;
+        goto out;
     }
     if (options & FILE_DELETE_ON_CLOSE) f->delete_on_close = true;
 out:
@@ -708,6 +713,7 @@ ntstatus nt_NtSetInformationFile(struct interrupt_frame *fr, const uint64_t *a) 
     case 13: { /* FileDispositionInformation */
         uint8_t del;
         if (a[3] < 1 || !copy_from_user(&del, a[2], 1)) return STATUS_ACCESS_VIOLATION;
+        if (del != 0 && vfs_is_system_path(f->path)) return STATUS_ACCESS_DENIED;
         f->delete_on_close = del != 0;
         break;
     }

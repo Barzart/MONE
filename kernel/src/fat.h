@@ -61,6 +61,7 @@ enum fat_error {
     FAT_ERR_TOO_BIG = -9,
     FAT_ERR_INVALID = -10,
     FAT_ERR_READ_ONLY = -11,
+    FAT_ERR_PROTECTED = -12, /* Carpeta del sistema: nadie la cambia mientras MONE funciona. */
 };
 
 const char *fat_error_text(int err);

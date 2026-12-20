@@ -31,6 +31,12 @@ struct process {
     enum process_state state;
     int exit_code;
     uint32_t cookie;            /* ProcessCookie (aleatorio, 0 = sin elegir). */
+    /* Direcciones al azar (ASLR), elegidas al crear el proceso: cuánto se
+     * corren la pila de los programas de MONE y el primer hueco libre de
+     * memoria de los de Windows. Los .exe y .dll van a una base al azar
+     * cada vez (ntmem.c). */
+    uint64_t aslr_stack;
+    uint64_t aslr_bottom;
     struct thread *thread;
     struct vfs_file *files[PROCESS_MAX_FILES]; /* Archivos abiertos. */
     /* Programas de Windows (ver nt.h). */
