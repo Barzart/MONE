@@ -23,10 +23,12 @@ hace público y, si quieres, aparece tu nombre como quien lo encontró.
 - El kernel revisa cada dirección y tamaño que le pasa un programa y copia los
   datos antes de usarlos.
 - `/sistema` es de solo lectura mientras MONE funciona.
+- Usuarios con contraseña (PBKDF2-SHA-256, 200 000 vueltas): cada uno solo
+  entra en su carpeta, y solo los administradores instalan programas.
 - Cada programa tiene su propia memoria, y solo puede tocar sus propias ventanas.
 
-Todavía no hay usuarios con contraseña ni aislamiento de apps: vienen en la
-etapa 7b (ver el plan). MONE es un proyecto joven: no lo uses todavía para
+Todavía no hay aislamiento de apps ni cifrado del disco: quien saca el disco
+y lo lee en otra PC ve los archivos. Vienen más adelante (ver el plan). MONE es un proyecto joven: no lo uses todavía para
 datos importantes.
 
 ## English
@@ -51,7 +53,9 @@ becomes public and, if you want, you are credited as the finder.
 - The kernel checks every address and size a program passes to it and copies
   the data before using it.
 - `/sistema` is read-only while MONE runs.
+- Users with passwords (PBKDF2-SHA-256, 200,000 rounds): each one can only
+  enter their own folder, and only administrators install programs.
 - Each program has its own memory and can only touch its own windows.
 
-There are no users with passwords or app isolation yet: they come in stage 7b
-(see the plan). MONE is a young project: do not use it for important data yet.
+There is no app isolation or disk encryption yet: anyone who takes the disk
+out and reads it on another PC sees the files. They come later (see the plan). MONE is a young project: do not use it for important data yet.

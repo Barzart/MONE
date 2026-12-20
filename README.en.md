@@ -144,7 +144,16 @@ The full plan (architecture, stages, tools, license and comparison with ReactOS 
   - The automatic test runs `seguro.exe` twice: it checks that it cannot touch `/sistema` and that the program and `kernel32.dll` land at different addresses each time. Two of the test configurations use a processor with SMEP, SMAP and UMIP.
   - `SECURITY.md` explains how to report a security bug privately.
 
-Next in the plan: the rest of stage 7b (users with passwords, isolated apps) and, at the end, MONE 0.1 on USB.
+- **Stage 7b, part 2: users with passwords.**
+  - The first time MONE boots with a disk it asks you to create your user, who will be the administrator. After that, every boot asks for user name and password. Without a disk you enter as a guest (there is nothing to save).
+  - Passwords are never stored: MONE stores a fingerprint made with PBKDF2-SHA-256 (200,000 rounds and a random salt) in `/configuracion/usuarios.txt`. No program or user can read that file, only the kernel.
+  - After each wrong password you have to wait longer (1, 2, 4... up to 30 seconds), and the response time does not reveal whether the user exists.
+  - Each user has a folder `/usuarios/<name>` that other users cannot enter. Only administrators install into `/programas` and create or delete users.
+  - The programs you open are yours: they have your permissions, and Windows programs see your name in `USERNAME` and your folder in `USERPROFILE`.
+  - New commands: `quien`, `usuarios`, `usuario-nuevo <name> [admin]`, `borrar-usuario <name>`, `contrasena` and `salir`.
+  - The automatic test creates the administrator, creates "ana", tries a wrong password, logs in as ana and checks she cannot read the user list (not even with `cmd.exe`), enter someone else's folder or install programs.
+
+Next in the plan: the rest of stage 7b (isolated apps) and, at the end, MONE 0.1 on USB.
 
 ## Build and test
 

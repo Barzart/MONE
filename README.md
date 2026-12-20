@@ -144,7 +144,16 @@ El plan completo (arquitectura, etapas, herramientas, licencia y comparación co
   - La prueba automática corre `seguro.exe` dos veces: comprueba que no puede tocar `/sistema` y que el programa y `kernel32.dll` quedan en direcciones distintas cada vez. Dos de las configuraciones de prueba usan un procesador con SMEP, SMAP y UMIP.
   - `SECURITY.md` explica cómo avisar de un fallo de seguridad en privado.
 
-Siguiente según el plan: el resto de la etapa 7b (usuarios con contraseña, aislar las apps) y, al final, MONE 0.1 en USB.
+- **Etapa 7b, parte 2: usuarios con contraseña.**
+  - La primera vez que MONE arranca con disco pide crear tu usuario, que será el administrador. Después, cada arranque pide usuario y contraseña. Sin disco se entra como invitado (no hay nada que guardar).
+  - Las contraseñas nunca se guardan: se guarda una huella hecha con PBKDF2-SHA-256 (200 000 vueltas y una sal al azar), en `/configuracion/usuarios.txt`. Ningún programa ni usuario puede leer ese archivo, solo el kernel.
+  - Tras cada contraseña equivocada hay que esperar más (1, 2, 4... hasta 30 segundos), y el tiempo de respuesta no revela si el usuario existe.
+  - Cada usuario tiene su carpeta `/usuarios/<nombre>`: los demás usuarios no pueden entrar. Solo los administradores instalan en `/programas` y crean o borran usuarios.
+  - Los programas que abres son tuyos: tienen tus mismos permisos, y los de Windows ven tu nombre en `USERNAME` y tu carpeta en `USERPROFILE`.
+  - Comandos nuevos: `quien`, `usuarios`, `usuario-nuevo <nombre> [admin]`, `borrar-usuario <nombre>`, `contrasena` y `salir`.
+  - La prueba automática crea el administrador, crea a "ana", prueba una contraseña equivocada, entra como ana y comprueba que no puede leer la lista de usuarios (ni con `cmd.exe`), ni entrar en la carpeta de otro, ni instalar programas.
+
+Siguiente según el plan: el resto de la etapa 7b (aislar las apps) y, al final, MONE 0.1 en USB.
 
 ## Compilar y probar
 

@@ -178,6 +178,7 @@ const char *fat_error_text(int err) {
     case FAT_ERR_INVALID:   return "operacion no valida";
     case FAT_ERR_READ_ONLY: return "el disco es de solo lectura";
     case FAT_ERR_PROTECTED: return "es parte del sistema y esta protegido contra cambios";
+    case FAT_ERR_DENIED:    return "no tienes permiso (es de otro usuario o solo para administradores)";
     default:                return "error desconocido";
     }
 }

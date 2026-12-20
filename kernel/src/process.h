@@ -6,6 +6,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "users.h"
 
 enum process_state {
     PROCESS_RUNNING,
@@ -37,6 +38,9 @@ struct process {
      * cada vez (ntmem.c). */
     uint64_t aslr_stack;
     uint64_t aslr_bottom;
+    /* Usuario dueño del programa: el de quien lo abrió (otro programa o la
+     * consola). Decide qué carpetas puede tocar (vfs.c). */
+    struct identity user;
     struct thread *thread;
     struct vfs_file *files[PROCESS_MAX_FILES]; /* Archivos abiertos. */
     /* Programas de Windows (ver nt.h). */

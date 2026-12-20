@@ -75,4 +75,8 @@ void vfs_close(struct vfs_file *f);
  * programa puede reemplazar una pieza del sistema por otra con trampa. */
 bool vfs_is_system_path(const char *path);
 
+/* ¿Puede quien llama (users_current) leer o cambiar esa ruta? FAT_OK, o
+ * FAT_ERR_PROTECTED / FAT_ERR_DENIED. Las funciones de vfs ya lo revisan. */
+int vfs_access(const char *path, bool write);
+
 #endif

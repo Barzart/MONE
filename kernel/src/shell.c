@@ -17,6 +17,7 @@
 #include "sched.h"
 #include "timer.h"
 #include "security.h"
+#include "users.h"
 #include "vfs.h"
 
 #define LINE_MAX 256
@@ -120,6 +121,12 @@ static void cmd_help(void) {
             "  ps                  lista hilos y procesos\n"
             "  memoria             muestra el uso de memoria\n"
             "  seguridad           muestra las protecciones contra ataques\n"
+            "  quien               muestra con que usuario entraste\n"
+            "  usuarios            lista los usuarios de esta PC\n"
+            "  usuario-nuevo <n> [admin]  crea un usuario (solo administradores)\n"
+            "  borrar-usuario <n>  borra un usuario (solo administradores)\n"
+            "  contrasena          cambia tu contrasena\n"
+            "  salir               cierra la sesion\n"
             "  tiempo              tiempo desde el arranque\n"
             "  rastreo             muestra (o deja de mostrar) las llamadas\n"
             "                      de los programas de Windows\n"
@@ -262,6 +269,11 @@ static void cmd_dir(const char *path) {
 static void cmd_read(const char *path) {
     void *data;
     size_t size;
+    int denied = path[0] != '\0' ? vfs_access(path, false) : 0;
+    if (denied != 0) {
+        kprintf("No se pudo leer '%s': %s.\n", path, vfs_error_text(denied));
+        return;
+    }
     if (path[0] == '\0' || !vfs_read_all(path, &data, &size)) {
         kprintf("No se pudo leer '%s'.\n", path);
         return;
@@ -529,6 +541,8 @@ static void cmd_security(void) {
     kprintf("  Direcciones al azar (ASLR) en .exe, .dll y pilas: activo\n");
     kprintf("  Kernel en direccion al azar (KASLR):              activo\n");
     kprintf("  /sistema protegido contra cambios:                activo\n");
+    kprintf("  Usuarios con contrasena (PBKDF2-SHA-256):         %s\n",
+            users_have_storage() ? "activo" : "sin disco: sesion de invitado");
 }
 
 static void cmd_uptime(void) {
@@ -557,6 +571,19 @@ static void execute(char *line) {
         cmd_run(args, true);
     } else if (str_eq(line, "ps")) {
         cmd_ps();
+    } else if (str_eq(line, "quien")) {
+        users_cmd_whoami();
+    } else if (str_eq(line, "usuarios")) {
+        users_cmd_list();
+    } else if (str_eq(line, "usuario-nuevo")) {
+        users_cmd_add(args);
+    } else if (str_eq(line, "borrar-usuario")) {
+        users_cmd_remove(args);
+    } else if (str_eq(line, "contrasena") || str_eq(line, "contraseña")) {
+        users_cmd_password();
+    } else if (str_eq(line, "salir")) {
+        users_logout();
+        users_console_login();
     } else if (str_eq(line, "seguridad")) {
         cmd_security();
     } else if (str_eq(line, "memoria")) {
@@ -610,6 +637,7 @@ static void execute(char *line) {
 void shell_run(void) {
     char line[LINE_MAX];
     size_t len = 0;
+    users_console_login();
     kprintf("\nConsola de MONE. Escribe 'ayuda' para ver los comandos.\nMONE> ");
     for (;;) {
         char c = keyboard_read_char();
