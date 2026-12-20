@@ -84,37 +84,71 @@ void gfx_blit(struct surface *dst, int32_t dx, int32_t dy, const struct surface 
 }
 
 #include "cp437.h"
+#include "letra.h"
 
-int32_t gfx_text_width(const char *utf8) {
-    int32_t n = 0;
+/* Dibuja (o solo mide, si s es NULL) texto con MONE Letra. y es la parte
+ * de arriba de la línea. Las letras que MONE Letra no tiene salen con la
+ * letra de 8x16 (al doble en los tamaños grandes). */
+static int32_t text_with(struct surface *s, int32_t x, int32_t y, const char *utf8, uint32_t color,
+                         struct rect clip, const struct letra *l) {
+    struct rect c = { 0, 0, 0, 0 };
+    if (s != NULL && !clip_to(s, clip, &c)) s = NULL;
+    int32_t start = x, base = y + l->ascenso;
     while (*utf8 != '\0') {
-        utf8_next(&utf8);
-        n++;
+        uint32_t cp = utf8_next(&utf8);
+        const struct letra_glifo *g = letra_glifo(l, cp);
+        if (g != NULL) {
+            if (s != NULL) {
+                const uint8_t *a = l->alfa + g->datos;
+                for (int32_t gy = 0; gy < g->h; gy++) {
+                    int32_t py = base + g->y + gy;
+                    if (py < c.y || py >= c.y + c.h) continue;
+                    uint32_t *row = s->px + (size_t)py * (size_t)s->pitch;
+                    for (int32_t gx = 0; gx < g->w; gx++) {
+                        int32_t px = x + g->x + gx;
+                        uint32_t v = a[gy * g->w + gx];
+                        if (v == 0 || px < c.x || px >= c.x + c.w) continue;
+                        row[px] = v == 255 ? color : mix(row[px], color, v);
+                    }
+                }
+            }
+            x += g->avance;
+            continue;
+        }
+        int32_t scale = l->px >= 24 ? 2 : 1;
+        if (s != NULL) {
+            const uint8_t *glyph = gfx_font8x16 + to_cp437(cp) * 16;
+            int32_t top = y + (l->alto - FONT_H * scale) / 2;
+            for (int32_t gy = 0; gy < FONT_H * scale; gy++) {
+                int32_t py = top + gy;
+                if (py < c.y || py >= c.y + c.h) continue;
+                uint32_t *row = s->px + (size_t)py * (size_t)s->pitch;
+                for (int32_t gx = 0; gx < FONT_W * scale; gx++) {
+                    int32_t px = x + gx;
+                    if ((glyph[gy / scale] & (0x80 >> (gx / scale))) && px >= c.x && px < c.x + c.w) row[px] = color;
+                }
+            }
+        }
+        x += FONT_W * scale;
     }
-    return n * FONT_W;
+    return x - start;
 }
+
+int32_t gfx_text_font(struct surface *s, int32_t x, int32_t y, const char *utf8, uint32_t color,
+                      struct rect clip, enum gfx_font font) {
+    const struct letra *l = font == GFX_BOLD ? &letra_b14 : font == GFX_BIG ? &letra_b28 : &letra_r14;
+    return text_with(s, x, y, utf8, color, clip, l);
+}
+
+int32_t gfx_text_font_width(const char *utf8, enum gfx_font font) {
+    return gfx_text_font(NULL, 0, 0, utf8, 0, (struct rect){ 0, 0, 0, 0 }, font);
+}
+
+int32_t gfx_text_width(const char *utf8) { return gfx_text_font_width(utf8, GFX_REGULAR); }
 
 int32_t gfx_text(struct surface *s, int32_t x, int32_t y, const char *utf8, uint32_t color,
                  struct rect clip) {
-    struct rect c;
-    if (!clip_to(s, clip, &c)) return 0;
-    int32_t start = x;
-    while (*utf8 != '\0') {
-        uint8_t ch = to_cp437(utf8_next(&utf8));
-        const uint8_t *glyph = gfx_font8x16 + ch * 16;
-        for (int32_t gy = 0; gy < FONT_H; gy++) {
-            int32_t py = y + gy;
-            if (py < c.y || py >= c.y + c.h) continue;
-            uint8_t bits = glyph[gy];
-            uint32_t *row = s->px + (size_t)py * (size_t)s->pitch;
-            for (int32_t gx = 0; gx < FONT_W; gx++) {
-                int32_t px = x + gx;
-                if ((bits & (0x80 >> gx)) && px >= c.x && px < c.x + c.w) row[px] = color;
-            }
-        }
-        x += FONT_W;
-    }
-    return x - start;
+    return gfx_text_font(s, x, y, utf8, color, clip, GFX_REGULAR);
 }
 
 void gfx_round_corners(struct surface *s, struct rect r, int32_t radius, uint32_t color) {
@@ -173,24 +207,4 @@ void gfx_round_gradient(struct surface *s, struct rect r, int32_t radius, uint32
         uint32_t *row = s->px + (size_t)y * (size_t)s->pitch;
         for (int32_t x = x0; x < x1; x++) row[x] = color;
     }
-}
-
-int32_t gfx_text_big(struct surface *s, int32_t x, int32_t y, const char *utf8, uint32_t color,
-                     struct rect clip, int32_t scale) {
-    if (scale < 1) scale = 1;
-    if (scale > 8) scale = 8;
-    int32_t start = x;
-    while (*utf8 != '\0') {
-        uint8_t ch = to_cp437(utf8_next(&utf8));
-        const uint8_t *glyph = gfx_font8x16 + ch * 16;
-        for (int32_t gy = 0; gy < FONT_H; gy++) {
-            for (int32_t gx = 0; gx < FONT_W; gx++) {
-                if (!(glyph[gy] & (0x80 >> gx))) continue;
-                struct rect dot = { x + gx * scale, y + gy * scale, scale, scale }, d;
-                if (rect_intersect(dot, clip, &d)) gfx_fill(s, d, color);
-            }
-        }
-        x += FONT_W * scale;
-    }
-    return x - start;
 }

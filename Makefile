@@ -64,8 +64,9 @@ DISK_FILES := docs/leeme-disco.txt=/leeme.txt \
     $(foreach n,$(WINE_NLS),$(WINE_DIR)/nls/$(n).nls=/sistema/nls/$(n).nls) \
     $(SEVENZIP_DIR)/7za.exe=/programas/7za.exe $(SEVENZIP_DIR)/7za-licencia.txt=/programas/7za-licencia.txt \
     $(foreach e,$(WIN_EXES),$(BUILD)/win/$(e).exe=/programas/$(e).exe) \
+    fonts/OFL.txt=/sistema/letra-licencia.txt \
     docs/plan.md="/documentos/plan de MONE.md"
-DISK_DEPS := docs/leeme-disco.txt docs/plan.md scripts/make-disk.py \
+DISK_DEPS := docs/leeme-disco.txt docs/plan.md fonts/OFL.txt scripts/make-disk.py \
     $(patsubst %,$(BUILD)/user/%.elf,$(USER_PROGS) $(DISK_ONLY_PROGS)) \
     $(WINE_STAMP) $(WIN_EXE_FILES) $(MONE_DLL_FILES) $(SEVENZIP_STAMP)
 USER_CFLAGS := \
@@ -81,7 +82,7 @@ SRCS := \
     deps/flanterm/src/flanterm_backends/fb.c
 ASMS := $(wildcard kernel/src/*.S)
 OBJS := $(patsubst %.c,$(BUILD)/obj/%.o,$(SRCS)) $(patsubst %.S,$(BUILD)/obj/%.o,$(ASMS)) \
-        $(BUILD)/obj/programs-data.o $(BUILD)/obj/gen/font.o
+        $(BUILD)/obj/programs-data.o $(BUILD)/obj/gen/font.o $(BUILD)/obj/gen/letra-kernel.o
 
 .SECONDARY:
 .PHONY: all deps disks wine 7zip run-bios run-uefi test clean
@@ -103,6 +104,24 @@ $(BUILD)/gen/font.c: deps/flanterm/src/flanterm_backends/fb.c scripts/gen-font.p
 $(BUILD)/obj/gen/font.o: $(BUILD)/gen/font.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
+
+# MONE Letra ya dibujada: tamaños para el escritorio (kernel) y para gdi32.dll.
+LETRA_R := fonts/MONELetra-Regular.ttf
+LETRA_B := fonts/MONELetra-Bold.ttf
+
+$(BUILD)/gen/letra-kernel.c: $(LETRA_R) $(LETRA_B) scripts/hacer-letra.py
+	@mkdir -p $(dir $@)
+	python3 scripts/hacer-letra.py $@ letra_r14=$(LETRA_R):14 letra_b14=$(LETRA_B):14 letra_b28=$(LETRA_B):28
+
+$(BUILD)/gen/letra-gdi.c: $(LETRA_R) $(LETRA_B) scripts/hacer-letra.py
+	@mkdir -p $(dir $@)
+	python3 scripts/hacer-letra.py $@ letra_r12=$(LETRA_R):12 letra_r14=$(LETRA_R):14 letra_r18=$(LETRA_R):18 \
+	    letra_r24=$(LETRA_R):24 letra_b12=$(LETRA_B):12 letra_b14=$(LETRA_B):14 letra_b18=$(LETRA_B):18 \
+	    letra_b24=$(LETRA_B):24
+
+$(BUILD)/obj/gen/letra-kernel.o: $(BUILD)/gen/letra-kernel.c kernel/src/letra.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -Ikernel/src -c $< -o $@
 
 $(BUILD)/obj/%.o: %.S
 	@mkdir -p $(dir $@)
@@ -131,9 +150,9 @@ $(SEVENZIP_STAMP): scripts/get-7zip.sh
 # ventanas.c y usa funciones propias de la gdi32 de MONE.
 MONE_DLL_CFLAGS := -O2 -Wall -Wextra -Ikernel/src -Iuser/sistema -shared -nostdlib -e DllMain
 
-$(BUILD)/sistema/gdi32.dll: user/sistema/gdi32.c user/sistema/gdi32.def user/sistema/gdi_mone.h kernel/src/cp437.h $(BUILD)/gen/font.c
+$(BUILD)/sistema/gdi32.dll: user/sistema/gdi32.c user/sistema/gdi32.def user/sistema/gdi_mone.h kernel/src/cp437.h kernel/src/letra.h $(BUILD)/gen/font.c $(BUILD)/gen/letra-gdi.c
 	@mkdir -p $(dir $@)
-	$(WIN_CC) $(MONE_DLL_CFLAGS) user/sistema/gdi32.c $(BUILD)/gen/font.c user/sistema/gdi32.def -lkernel32 -o $@
+	$(WIN_CC) $(MONE_DLL_CFLAGS) user/sistema/gdi32.c $(BUILD)/gen/font.c $(BUILD)/gen/letra-gdi.c user/sistema/gdi32.def -lkernel32 -o $@
 	x86_64-w64-mingw32-strip $@
 
 $(BUILD)/sistema/libgdi32mone.a: user/sistema/gdi32.def

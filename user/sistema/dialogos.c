@@ -584,7 +584,11 @@ static LRESULT CALLBACK combo_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
         int ty = (rc.bottom - 16) / 2;
-        if (l->sel >= 0) TextOutW(dc, 5, ty, l->text[l->sel], min(wlen(l->text[l->sel]), max((rc.right - 30) / 8, 0)));
+        if (l->sel >= 0) {
+            int k = wlen(l->text[l->sel]); /* Lo que cabe antes de la flecha. */
+            while (k > 0 && MoneTextWidth(NULL, l->text[l->sel], k) > rc.right - 30) k--;
+            TextOutW(dc, 5, ty, l->text[l->sel], k);
+        }
         TextOutW(dc, rc.right - 16, ty, L"\u25bc", 1);
         EndPaint(h, &ps);
         return 0;

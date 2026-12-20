@@ -203,9 +203,8 @@ static void append(char *dst, size_t size, const char *src) {
 static void draw_about(struct surface *s, struct rect c) {
     gfx_fill(s, c, C_PANEL);
     int32_t x = c.x + 20, y = c.y + 18;
-    gfx_text(s, x, y, "MONE", C_BORDER_FOCUS, c);
-    gfx_text(s, x + 1, y, "MONE", C_BORDER_FOCUS, c); /* Negrita. */
-    line(s, x + 48, y, "sistema operativo libre", C_TEXT_DIM, c);
+    int32_t mone_w = gfx_text_font(s, x, y, "MONE", C_BORDER_FOCUS, c, GFX_BOLD);
+    line(s, x + mone_w + 10, y, "sistema operativo libre", C_TEXT_DIM, c);
     y += 30;
     char buf[80];
     buf[0] = '\0';
@@ -268,11 +267,11 @@ static void draw_window(struct window *w, bool focused) {
     for (int i = 0; i < 3; i++) {
         draw_dot(&back, button_rect(w, i), focused ? colors[i] : RGB(0xcc, 0xcf, 0xd4));
     }
-    int32_t tw = gfx_text_width(w->title);
+    int32_t tw = gfx_text_font_width(w->title, GFX_BOLD);
     struct rect title_clip = { r.x + 76, r.y, r.w - 86, TITLE_H };
     int32_t tx = r.x + (r.w - tw) / 2;
     if (tx < r.x + 76) tx = r.x + 76;
-    gfx_text(&back, tx, r.y + 6, w->title, focused ? C_TEXT : C_TEXT_DIM, title_clip);
+    gfx_text_font(&back, tx, r.y + 6, w->title, focused ? C_TEXT : C_TEXT_DIM, title_clip, GFX_BOLD);
 
     struct rect c = content_rect(w);
     struct rect visible;
@@ -326,22 +325,28 @@ static int dock_window(int slot) {
     return 0;
 }
 
+/* Texto centrado en r (a lo ancho y a lo alto). */
+static void text_center(struct rect r, const char *text, uint32_t color, enum gfx_font font) {
+    int32_t h = font == GFX_BIG ? 32 : 16;
+    gfx_text_font(&back, r.x + (r.w - gfx_text_font_width(text, font)) / 2, r.y + (r.h - h) / 2, text, color, r, font);
+}
+
 static void draw_icon(struct rect r, int kind, const char *title) {
     struct rect clip = r;
     if (kind < 0) { /* Botón M: degradado de colores. */
         gfx_round_gradient(&back, r, 12, RGB(0xff, 0x7a, 0x59), RGB(0x5b, 0x6c, 0xff));
-        gfx_text_big(&back, r.x + 16, r.y + 8, "M", RGB(0xff, 0xff, 0xff), clip, 2);
+        text_center(clip, "M", RGB(0xff, 0xff, 0xff), GFX_BIG);
         return;
     }
     if (kind == WIN_CONSOLE) {
         gfx_round_blend(&back, r, 12, RGB(0x1b, 0x1f, 0x27), 255);
-        gfx_text(&back, r.x + 14, r.y + 16, ">_", RGB(0x6e, 0xe7, 0xa8), clip);
+        text_center(clip, ">_", RGB(0x6e, 0xe7, 0xa8), GFX_BOLD);
     } else if (kind == WIN_ABOUT) {
         gfx_round_gradient(&back, r, 12, RGB(0x6f, 0xa8, 0xff), RGB(0x3a, 0x6f, 0xe0));
-        gfx_text_big(&back, r.x + 16, r.y + 8, "i", RGB(0xff, 0xff, 0xff), clip, 2);
+        text_center(clip, "i", RGB(0xff, 0xff, 0xff), GFX_BIG);
     } else if (kind == WIN_WELCOME) {
         gfx_round_gradient(&back, r, 12, RGB(0xff, 0xd8, 0x6b), RGB(0xff, 0xa8, 0x3a));
-        gfx_text(&back, r.x + 8, r.y + 16, "Hola", RGB(0x5a, 0x33, 0x00), clip);
+        text_center(clip, "Hola", RGB(0x5a, 0x33, 0x00), GFX_BOLD);
     } else { /* Programa: la primera letra de su título. */
         gfx_round_gradient(&back, r, 12, RGB(0xb4, 0x8c, 0xff), RGB(0x7a, 0x4c, 0xe0));
         char letter[2] = { '?', '\0' };
@@ -352,7 +357,7 @@ static void draw_icon(struct rect r, int kind, const char *title) {
             }
         }
         if (letter[0] >= 'a' && letter[0] <= 'z') letter[0] = (char)(letter[0] - 32);
-        gfx_text_big(&back, r.x + 16, r.y + 8, letter, RGB(0xff, 0xff, 0xff), clip, 2);
+        text_center(clip, letter, RGB(0xff, 0xff, 0xff), GFX_BIG);
     }
 }
 
@@ -387,11 +392,11 @@ static void draw_topbar(void) {
     uint32_t white = RGB(0xff, 0xff, 0xff), soft = RGB(0xdd, 0xe2, 0xec);
     /* Logo y nombre. */
     gfx_round_gradient(&back, (struct rect){ 12, 6, 18, 18 }, 5, RGB(0xff, 0x7a, 0x59), RGB(0x5b, 0x6c, 0xff));
-    gfx_text(&back, 38, 7, "M O N E", white, bar);
+    int32_t logo_w = gfx_text_font(&back, 38, 7, "M O N E", white, bar, GFX_BOLD);
     /* Escritorios (por ahora uno). */
-    struct rect tab = { 112, 4, 120, 22 };
+    struct rect tab = { 38 + logo_w + 16, 4, gfx_text_width("Escritorio 1") + 24, 22 };
     gfx_round_blend(&back, tab, 8, white, 235);
-    gfx_text(&back, tab.x + 12, tab.y + 3, "Escritorio 1", RGB(0x1d, 0x23, 0x2b), tab);
+    text_center(tab, "Escritorio 1", RGB(0x1d, 0x23, 0x2b), GFX_REGULAR);
 
     int32_t x = back.w - 12;
     struct rtc_time t;
@@ -424,8 +429,8 @@ static void draw_topbar(void) {
     gfx_round_blend(&back, lang, 8, white, 30);
     struct rect es = { lang.x + 4, 7, 26, 16 };
     gfx_round_blend(&back, es, 5, white, 255);
-    gfx_text(&back, es.x + 5, es.y, "ES", RGB(0x1d, 0x23, 0x2b), es);
-    gfx_text(&back, lang.x + 38, 7, "EN", soft, lang);
+    text_center(es, "ES", RGB(0x1d, 0x23, 0x2b), GFX_BOLD);
+    text_center((struct rect){ lang.x + 32, 7, 30, 16 }, "EN", soft, GFX_BOLD);
 }
 
 /* Flecha del puntero: '#' borde, '.' relleno. */

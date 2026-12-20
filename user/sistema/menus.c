@@ -279,7 +279,7 @@ static void bar_layout(struct menu *m, int *x0, int *x1) {
         WCHAR t[128];
         label(m->items[i].text, t, 128, NULL, 0);
         x0[i] = x;
-        x += wlen(t) * 8 + 16;
+        x += MoneTextWidth(NULL, t, -1) + 16;
         x1[i] = x;
     }
 }
@@ -339,7 +339,7 @@ static void list_size(struct menu *m, int *w, int *h) {
     for (int i = 0; i < m->count; i++) {
         WCHAR t[128], k[32];
         label(m->items[i].text, t, 128, k, 32);
-        int iw = (wlen(t) + wlen(k)) * 8 + 64;
+        int iw = MoneTextWidth(NULL, t, -1) + MoneTextWidth(NULL, k, -1) + 64;
         if (iw > width) width = iw;
         height += (m->items[i].flags & MF_SEPARATOR) ? SEP_H : ITEM_H;
     }
@@ -417,7 +417,7 @@ static LRESULT CALLBACK list_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             label(it->text, t, 128, k, 32);
             if (it->flags & MF_CHECKED) TextOutW(dc, 10, y + 3, L"\u221a", 1);
             TextOutW(dc, 30, y + 3, t, wlen(t));
-            if (k[0]) TextOutW(dc, r.right - 14 - wlen(k) * 8, y + 3, k, wlen(k));
+            if (k[0]) TextOutW(dc, r.right - 14 - MoneTextWidth(NULL, k, -1), y + 3, k, wlen(k));
             if (it->flags & MF_POPUP) TextOutW(dc, r.right - 16, y + 3, L"\u25ba", 1);
             y += ITEM_H;
         }

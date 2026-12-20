@@ -109,6 +109,12 @@ The full plan (architecture, stages, tools, license and comparison with ReactOS 
   - Security: the kernel limits the size and position a program asks for, frameless windows (menus, lists) cannot cover the top bar, and images and dialog templates are read checking every size.
   - The automatic test resizes `dibujos.exe`, opens its menu, opens the dialog and presses OK, enlarges it with the green button and closes it with the red one. The program also checks the colors of its images.
 
+- **MONE Letra, the system font.**
+  - MONE has its own font, "MONE Letra": a blend of Liberation Sans (Arial-like) and Liberation Serif (Times New Roman-like), regular and bold. It lives in `fonts/`, under the SIL Open Font License 1.1.
+  - At build time, `scripts/hacer-letra.py` turns it into pre-rendered, anti-aliased glyphs in several sizes.
+  - The desktop uses it in the top bar, window titles, clock, dock and "Acerca de".
+  - Windows programs use it too: `gdi32.dll` draws and measures text with it (`GetTextExtentPoint32`, `GetTextMetrics`, `DrawText`), and `CreateFont` picks size and weight. Fixed-width fonts (Courier, Consolas) and the console keep the 8x16 font.
+
 Next in the plan: bigger Windows programs (for example, Wine's Notepad) and, at the end, MONE 0.1 on USB.
 
 ## Build and test
@@ -116,7 +122,7 @@ Next in the plan: bigger Windows programs (for example, Wine's Notepad) and, at 
 You need Linux (or WSL2 on Windows) with these tools:
 
 ```sh
-sudo apt install clang lld make git xorriso qemu-system-x86 ovmf python3 mtools dosfstools ntfs-3g gcc-mingw-w64-x86-64 gcc flex bison p7zip-full
+sudo apt install clang lld make git xorriso qemu-system-x86 ovmf python3 python3-pil python3-fonttools mtools dosfstools ntfs-3g gcc-mingw-w64-x86-64 gcc flex bison p7zip-full
 ```
 
 Then:
@@ -144,6 +150,7 @@ The `build/mone.iso` image can also be written to a USB stick to try on a real P
 | `limine.conf` | Bootloader configuration |
 | `user/win/` | Windows test programs (`.exe`), built with MinGW |
 | `user/sistema/` | MONE's own minimal DLLs (`user32`, `shell32`, `oleaut32`) |
+| `fonts/` | MONE Letra, the system font (SIL OFL 1.1) |
 | `scripts/` | Dependency downloads, Wine and 7-Zip builds, and the boot test |
 | `docs/` | Plan and documentation |
 
@@ -155,4 +162,4 @@ The `build/mone.iso` image can also be written to a USB stick to try on a real P
 
 ## License
 
-MONE is free software under the **GPL-2.0-or-later** license (see [LICENSE](LICENSE)). User libraries added later will use **LGPL-2.1-or-later**, so any program can run on top of them. External dependencies have their own free licenses: Limine and limine-protocol (BSD-2-Clause and 0BSD), flanterm (BSD-2-Clause), Wine (**LGPL-2.1-or-later**) and 7-Zip (**LGPL-2.1-or-later**, with BSD-3-Clause and BSD-2-Clause parts; its license is copied to the disk as `/programas/7za-licencia.txt`). MONE's own DLLs in `user/sistema/` use **LGPL-2.1-or-later**; the desktop and `gdi32.dll` use flanterm's 8x16 font (BSD-2-Clause, Copyright (C) 2022-2026 Mintsuki and contributors). Wine's DLLs are built from their public source code (`scripts/build-wine.sh`) and copied to the disk unchanged; anyone who distributes a MONE disk with them must also offer that source code, as the LGPL requires.
+MONE is free software under the **GPL-2.0-or-later** license (see [LICENSE](LICENSE)). User libraries added later will use **LGPL-2.1-or-later**, so any program can run on top of them. External dependencies have their own free licenses: Limine and limine-protocol (BSD-2-Clause and 0BSD), flanterm (BSD-2-Clause), Wine (**LGPL-2.1-or-later**) and 7-Zip (**LGPL-2.1-or-later**, with BSD-3-Clause and BSD-2-Clause parts; its license is copied to the disk as `/programas/7za-licencia.txt`). MONE's own DLLs in `user/sistema/` use **LGPL-2.1-or-later**. MONE Letra (`fonts/`, based on Red Hat's Liberation Sans and Liberation Serif) uses the **SIL Open Font License 1.1**; its license is copied to the disk as `/sistema/letra-licencia.txt`. For what MONE Letra lacks (the console, fixed-width fonts), the system uses flanterm's 8x16 font (BSD-2-Clause, Copyright (C) 2022-2026 Mintsuki and contributors). Wine's DLLs are built from their public source code (`scripts/build-wine.sh`) and copied to the disk unchanged; anyone who distributes a MONE disk with them must also offer that source code, as the LGPL requires.
