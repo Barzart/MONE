@@ -41,6 +41,9 @@ jobs:
       - name: Probar el cifrado (TLS, certificados, firmas)
         run: make prueba-cripto
 
+      - name: Probar el controlador Realtek RTL8111/8168 (QEMU no lo emula)
+        run: make prueba-red
+
       - name: Probar arranque con BIOS y UEFI
         run: make test
 

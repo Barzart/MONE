@@ -219,7 +219,11 @@ The full plan (architecture, stages, tools, license and comparison with ReactOS 
   - Redirects (never from https to http), chunked responses and cut-off downloads (an error instead of a half file).
   - Test program `web.exe`: downloads over HTTPS with WinHTTP and WinINet (1 MiB too), follows a redirect and checks that each bad certificate gives its Windows error (12037 expired, 12038 other site, 12045 unknown authority, 12175 the rest).
   - For now: synchronous mode only (no `WINHTTP_FLAG_ASYNC`), no proxy, no cache or stored cookies, no FTP.
-  - Next: the modern Realtek (RTL8111/8168) and Wi-Fi.
+- **Network, part 8: Realtek RTL8111/8168, the most common wired card.**
+  - Driver for the Realtek RTL8111/8168 (gigabit, found on almost every motherboard of the last 15 years), RTL8169 (gigabit, PCI) and RTL8101/8102 (100 Mbit), plus the D-Link, Linksys and US Robotics cards with those chips. The RTL8125 (2.5 gigabit) is different and not supported yet.
+  - What the card hands over is checked: the length of each frame, that it comes whole and without errors. Short frames are padded with zeros when sent.
+  - QEMU does not emulate this card, so `make prueba-red` (also in CI) tests the driver on Linux against a fake card, with AddressSanitizer: 300 frames going around the ring, a full ring, bad descriptors and 200,000 random descriptors. It still needs testing on a real PC: at boot, MONE prints the chip version (`version del chip ...`), which helps report a card that does not work.
+  - Next: Wi-Fi.
 
 Next in the plan: more Windows programs and, at the end, MONE 0.1 on USB.
 
