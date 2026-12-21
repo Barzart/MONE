@@ -2,6 +2,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "firewall.h"
 #include "console.h"
 #include "block.h"
 #include "heap.h"
@@ -127,6 +128,7 @@ static void cmd_help(void) {
             "  dns <nombre>        busca la direccion IP de un nombre (ejemplo.com)\n"
             "  descargar <url> [archivo]  descarga por http:// (y lo guarda)\n"
             "  conexiones          lista las conexiones TCP abiertas\n"
+            "  cortafuegos [bloquear|permitir <programa>]  quita o devuelve la red a un programa\n"
             "  quien               muestra con que usuario entraste\n"
             "  usuarios            lista los usuarios de esta PC\n"
             "  usuario-nuevo <n> [admin]  crea un usuario (solo administradores)\n"
@@ -631,6 +633,8 @@ static void execute(char *line) {
         net_cmd_download(args);
     } else if (str_eq(line, "conexiones")) {
         net_cmd_tcp();
+    } else if (str_eq(line, "cortafuegos")) {
+        firewall_cmd(args);
     } else if (str_eq(line, "memoria")) {
         cmd_memory();
     } else if (str_eq(line, "tiempo")) {

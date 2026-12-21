@@ -4,10 +4,11 @@
  * kernel/src/monenet.h); el kernel hace el trabajo con su propia pila de
  * red y revisa todo lo que llega del programa.
  *
- * Por ahora: TCP de salida (connect, send, recv, select, shutdown) y
- * nombres (getaddrinfo, gethostbyname). Sin UDP, sin IPv6 y sin servidores
- * (bind a un puerto, listen y accept): MONE todavía no deja que los
- * programas escuchen conexiones de fuera. */
+ * Por ahora: TCP de salida (connect, send, recv, select, shutdown), UDP
+ * (sendto, recvfrom; cada socket recibe en un puerto al azar) y nombres
+ * (getaddrinfo, gethostbyname). Sin IPv6 y sin servidores (bind a un
+ * puerto fijo, listen y accept): MONE todavía no deja que los programas
+ * escuchen conexiones de fuera. */
 #define WINSOCK_API_LINKAGE
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
@@ -30,7 +31,7 @@ __asm__(".text\n"
 #define SOCK_BASE 0x10000
 
 static struct {
-    BOOL used, nonblock, connected, shut_recv;
+    BOOL used, nonblock, connected, shut_recv, udp;
     DWORD rcv_timeout, snd_timeout;   /* ms; 0 = sin límite */
     int error;                        /* SO_ERROR */
     ULONG ip;                         /* Con quién está conectado. */
@@ -65,6 +66,7 @@ static int map_error(int32_t e) {
     case MNET_EPROTO:      return WSAEPROTONOSUPPORT;
     case MNET_EINTR:       return WSAEINTR;
     case MNET_EFAULT:      return WSAEFAULT;
+    case MNET_EMSGSIZE:    return WSAEMSGSIZE;
     default:               return WSAEINVAL;
     }
 }
@@ -392,13 +394,15 @@ SOCKET WSAAPI socket(int af, int type, int protocol) {
         SetLastError(WSAEAFNOSUPPORT);
         return INVALID_SOCKET;
     }
-    if (type != SOCK_STREAM || (protocol != 0 && protocol != IPPROTO_TCP)) {
-        SetLastError(WSAEPROTONOSUPPORT);   /* UDP llega más adelante. */
+    BOOL udp = type == SOCK_DGRAM;
+    if ((type != SOCK_STREAM && type != SOCK_DGRAM)
+     || (protocol != 0 && protocol != (udp ? IPPROTO_UDP : IPPROTO_TCP))) {
+        SetLastError(WSAEPROTONOSUPPORT);   /* Sin sockets "raw": ni ping ni paquetes a mano. */
         return INVALID_SOCKET;
     }
     struct mnet_req r;
     zero(&r, sizeof(r));
-    r.type = 1;
+    r.type = udp ? 2 : 1;
     int32_t id = mone_net(MNET_SOCKET, &r);
     if (id <= 0) {
         SetLastError((DWORD)map_error(id));
@@ -407,6 +411,7 @@ SOCKET WSAAPI socket(int af, int type, int protocol) {
     EnterCriticalSection(&lock);
     zero(&socks[id], sizeof(socks[id]));
     socks[id].used = TRUE;
+    socks[id].udp = udp;
     LeaveCriticalSection(&lock);
     return SOCK_BASE + (SOCKET)id;
 }
@@ -461,6 +466,16 @@ int WSAAPI connect(SOCKET s, const struct sockaddr *name, int namelen) {
     if (id == 0) return fail(WSAENOTSOCK);
     if (name == NULL || namelen < (int)sizeof(struct sockaddr_in)) return fail(WSAEFAULT);
     const struct sockaddr_in *sa = (const struct sockaddr_in *)name;
+    if (socks[id].udp && sa->sin_family == AF_UNSPEC) {
+        /* UDP: connect con AF_UNSPEC deshace la conexión. */
+        struct mnet_req r;
+        zero(&r, sizeof(r));
+        r.id = id;
+        int32_t e = mone_net(MNET_CONNECT, &r);
+        if (e < 0) return fail(map_error(e));
+        socks[id].connected = FALSE;
+        return 0;
+    }
     if (sa->sin_family != AF_INET) return fail(WSAEAFNOSUPPORT);
     struct mnet_req r;
     zero(&r, sizeof(r));
@@ -570,7 +585,7 @@ int WSAAPI getsockopt(SOCKET s, int level, int name, char *val, int *len) {
         v = socks[id].error;
         socks[id].error = 0;
     } else if (level == SOL_SOCKET && name == SO_TYPE) {
-        v = SOCK_STREAM;
+        v = socks[id].udp ? SOCK_DGRAM : SOCK_STREAM;
     } else if (level == SOL_SOCKET && (name == SO_RCVBUF || name == SO_SNDBUF)) {
         v = name == SO_RCVBUF ? 65536 : 16384;
     } else if (level == SOL_SOCKET && name == SO_RCVTIMEO) {
@@ -638,8 +653,8 @@ static int filter(fd_set *set, int want, BOOL commit) {
             if (st >= 0) {
                 if (want == 0) ok = (st & MNET_POLL_READ) != 0;
                 else if (want == 1) ok = (st & MNET_POLL_WRITE) != 0;
-                else ok = (st & MNET_POLL_ERROR) != 0 && !socks[id].connected;
-                if (want == 1 && ok && !socks[id].connected) socks[id].connected = TRUE;   /* connect sin esperar terminó. */
+                else ok = (st & MNET_POLL_ERROR) != 0 && !socks[id].connected && !socks[id].udp;
+                if (want == 1 && ok && !socks[id].connected && !socks[id].udp) socks[id].connected = TRUE;   /* connect sin esperar terminó. */
                 if (want == 2 && ok) socks[id].error = WSAECONNREFUSED;
             }
         }
@@ -674,12 +689,55 @@ int WSAAPI WSAIoctl(SOCKET s, DWORD code, LPVOID in, DWORD in_len, LPVOID out, D
 }
 
 int WSAAPI sendto(SOCKET s, const char *buf, int len, int flags, const struct sockaddr *to, int tolen) {
-    if (to == NULL || tolen == 0) return send(s, buf, len, flags);
-    return fail(WSAEOPNOTSUPP);
+    uint32_t id = sock_id(s);
+    if (id == 0) return fail(WSAENOTSOCK);
+    if (!socks[id].udp || to == NULL || tolen == 0) return send(s, buf, len, flags);   /* TCP: como send. */
+    if (len < 0 || (buf == NULL && len > 0)) return fail(WSAEFAULT);
+    if (tolen < (int)sizeof(struct sockaddr_in)) return fail(WSAEFAULT);
+    const struct sockaddr_in *sa = (const struct sockaddr_in *)to;
+    if (sa->sin_family != AF_INET) return fail(WSAEAFNOSUPPORT);
+    if (len > MNET_UDP_MAX) return fail(WSAEMSGSIZE);
+    struct mnet_req r;
+    zero(&r, sizeof(r));
+    r.id = id;
+    r.ip = ntohl(sa->sin_addr.S_un.S_addr);
+    r.port = ntohs(sa->sin_port);
+    if (r.port == 0) return fail(WSAEADDRNOTAVAIL);
+    r.buf = (uint64_t)(uintptr_t)buf;
+    r.len = (uint32_t)len;
+    int32_t n = mone_net(MNET_SENDTO, &r);
+    if (n < 0) return fail(map_error(n));
+    return n;
 }
 
 int WSAAPI recvfrom(SOCKET s, char *buf, int len, int flags, struct sockaddr *from, int *fromlen) {
-    int n = recv(s, buf, len, flags);
-    if (n >= 0 && from != NULL && fromlen != NULL) getpeername(s, from, fromlen);
+    uint32_t id = sock_id(s);
+    if (id == 0) return fail(WSAENOTSOCK);
+    if (!socks[id].udp) {
+        int n = recv(s, buf, len, flags);
+        if (n >= 0 && from != NULL && fromlen != NULL) getpeername(s, from, fromlen);
+        return n;
+    }
+    if (len < 0 || (buf == NULL && len > 0)) return fail(WSAEFAULT);
+    if (from != NULL && (fromlen == NULL || *fromlen < (int)sizeof(struct sockaddr_in))) return fail(WSAEFAULT);
+    if (flags & MSG_PEEK) return fail(WSAEOPNOTSUPP);
+    if (socks[id].shut_recv) return fail(WSAESHUTDOWN);
+    struct mnet_req r;
+    zero(&r, sizeof(r));
+    r.id = id;
+    r.buf = (uint64_t)(uintptr_t)buf;
+    r.len = (uint32_t)len;
+    r.timeout_ms = socks[id].rcv_timeout ? socks[id].rcv_timeout : MNET_FOREVER;
+    r.flags = socks[id].nonblock ? MNET_NONBLOCK : 0;
+    int32_t n = mone_net(MNET_RECVFROM, &r);
+    if ((n >= 0 || n == MNET_EMSGSIZE) && from != NULL) {
+        struct sockaddr_in *sa = (struct sockaddr_in *)from;
+        zero(sa, sizeof(*sa));
+        sa->sin_family = AF_INET;
+        sa->sin_port = htons(r.port);
+        sa->sin_addr.S_un.S_addr = htonl(r.ip);
+        *fromlen = sizeof(*sa);
+    }
+    if (n < 0) return fail(map_error(n));
     return n;
 }

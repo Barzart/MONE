@@ -46,6 +46,8 @@ struct process {
      * quedan aislados. */
     bool isolated;
     char app_dir[96];
+    /* Sin red porque su padre la tenía bloqueada en el cortafuegos (firewall.c). */
+    bool net_blocked;
     struct thread *thread;
     struct vfs_file *files[PROCESS_MAX_FILES]; /* Archivos abiertos. */
     struct ksock *sockets[32];  /* Conexiones de red (netsock.c, MNET_MAX_SOCKETS). */

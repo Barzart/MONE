@@ -198,6 +198,14 @@ El plan completo (arquitectura, etapas, herramientas, licencia y comparación co
   - Lo que manda cada tarjeta se mide antes de copiarlo; si el anillo de la RTL8139 parece roto, se reinicia.
   - La prueba automática ahora usa una tarjeta distinta en cada configuración: e1000, e1000e, virtio-net y RTL8139, todas con DHCP, ping, descargas y Winsock.
   - Siguiente: la Realtek moderna (RTL8111/8168, la más común en PC actuales), cortafuegos, UDP para los programas, TLS para `https://` y wifi.
+- **Red, parte 5: UDP para los programas y cortafuegos.**
+  - **UDP en Winsock**: los programas de Windows ya pueden usar `sendto`, `recvfrom`, `connect`, `send`, `recv` y `select` con sockets UDP (juegos en red, llamadas, DNS propio...). Cada socket recibe en un puerto al azar; todavía no se puede pedir un puerto fijo, así que siguen sin poder hacer de servidor.
+  - Un socket UDP solo recibe lo que va dirigido a MONE (no difusiones) y, si el programa usó `connect`, solo lo que manda esa dirección y puerto. Si el programa no lee, lo que llega de más se tira (hasta 16 datagramas esperando).
+  - **Cortafuegos por programa**: `cortafuegos` muestra los programas sin red; `cortafuegos bloquear <programa>` y `cortafuegos permitir <programa>` (solo administradores) quitan o devuelven la red. Bloquear corta enseguida las conexiones que ya tenía abiertas.
+  - Los programas que abra un programa bloqueado también quedan sin red, para que no pueda saltarse la regla abriendo una copia suya con otro nombre.
+  - Las reglas se guardan en `/configuracion/cortafuegos.txt`, que solo el sistema puede leer o cambiar: ningún programa puede desbloquearse solo.
+  - Programa de prueba `udp.exe`: habla por UDP con un eco (`scripts/eco-udp.py`) y comprueba que un datagrama de otro puerto no entra en un socket conectado. La prueba automática también bloquea `internet.exe` con el cortafuegos (Windows le dice "sin permiso") y lo vuelve a permitir.
+  - Siguiente: TLS para `https://`, la Realtek moderna (RTL8111/8168) y wifi.
 
 Siguiente según el plan: más programas de Windows y, al final, MONE 0.1 en USB.
 

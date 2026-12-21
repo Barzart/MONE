@@ -26,7 +26,8 @@
 #      dirección por DHCP del "enrutador" de QEMU, "ping 10.0.2.2" contesta
 #      y se descarga por HTTP (TCP) de scripts/servidor-http.py, también 1 MiB;
 #      un programa de Windows (internet.exe) descarga con Winsock y, aislado,
-#      no tiene red;
+#      no tiene red; udp.exe usa UDP contra un eco (scripts/eco-udp.py), y
+#      un programa bloqueado con "cortafuegos" no tiene red hasta permitirlo;
 #      con RED_HOSTIL, un enrutador falso (scripts/red-hostil.py) le manda
 #      paquetes rotos y engañosos y MONE debe aguantarlos,
 #   7. el escritorio: se abre, se arrastra una ventana con el mouse, un clic
@@ -235,6 +236,23 @@ probar() {
             esperar "$log" "(internet) termino con codigo 0" || resultado="FALLO (internet.exe no termino bien)"
             teclear "$sock" "aislado internet.exe"
             esperar "$log" "(internet) termino con codigo 9" || resultado="FALLO (una app aislada pudo usar la red)"
+        fi
+        if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
+            # UDP con Winsock contra scripts/eco-udp.py (10.0.2.2 es el anfitrión).
+            teclear "$sock" "esperar udp.exe"
+            esperar "$log" "UDP: todo correcto" || resultado="FALLO (Winsock: UDP no funciono)"
+            esperar "$log" "(udp) termino con codigo 0" || resultado="FALLO (udp.exe no termino bien)"
+        fi
+        if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
+            # Cortafuegos: un programa bloqueado (y sus hijos) no tiene red.
+            teclear "$sock" "cortafuegos bloquear internet"
+            esperar "$log" "'internet' ya no puede usar la red." || resultado="FALLO (cortafuegos bloquear)"
+            teclear "$sock" "esperar internet.exe"
+            esperar_n "$log" "(internet) termino con codigo 9" 2 || resultado="FALLO (un programa bloqueado en el cortafuegos uso la red)"
+            teclear "$sock" "cortafuegos permitir internet"
+            esperar "$log" "'internet' puede usar la red otra vez." || resultado="FALLO (cortafuegos permitir)"
+            teclear "$sock" "esperar internet.exe"
+            esperar_n "$log" "(internet) termino con codigo 0" 2 || resultado="FALLO (internet.exe no volvio a tener red)"
         fi
         ;;
     " "*" -nic none"*)
@@ -590,6 +608,10 @@ SUMA_PLAN=$(python3 -c "import zlib;print('%08x' % zlib.crc32(open('docs/plan.md
 SUMA_GRANDE=$(python3 scripts/servidor-http.py --suma)
 # Servidor web de prueba: QEMU lo abre por cada conexión a 10.0.2.100:80.
 WEB="guestfwd=tcp:10.0.2.100:80-cmd:python3 $(pwd)/scripts/servidor-http.py"
+# Eco UDP en el anfitrión: MONE lo ve en 10.0.2.2:20780.
+python3 scripts/eco-udp.py 20780 &
+ECO_UDP=$!
+trap 'kill "$ECO_UDP" 2>/dev/null' EXIT
 SUMA_FRAGMENTADO=$(python3 scripts/make-ntfs-disk.py --sumas | cut -d" " -f1)
 
 # Red: cada configuración prueba otra tarjeta (o ninguna).

@@ -4,7 +4,7 @@
  * de Wine (syscall 0x7f00) con el código en rdx y un struct mnet_req * en
  * r8. Lo usan los dos lados: solo tipos de tamaño fijo.
  *
- * Por ahora solo TCP de salida (connect, send, recv) y DNS. */
+ * TCP de salida (connect, send, recv), UDP (sendto, recvfrom) y DNS. */
 #ifndef MONE_MONENET_H
 #define MONE_MONENET_H
 
@@ -19,8 +19,12 @@
 #define MNET_RESOLVE  0x4e06 /* buf = nombre (ASCII), len -> ip */
 #define MNET_POLL     0x4e07 /* id -> MNET_POLL_* */
 #define MNET_INFO     0x4e08 /* id -> local_ip, local_port, ip, port */
+#define MNET_SENDTO   0x4e09 /* UDP: id, ip, port, buf, len, flags -> bytes */
+#define MNET_RECVFROM 0x4e0a /* UDP: id, buf, len, timeout_ms, flags -> bytes; ip, port y len (tamaño real) */
 #define MNET_FIRST    MNET_SOCKET
-#define MNET_LAST     MNET_INFO
+#define MNET_LAST     MNET_RECVFROM
+
+#define MNET_UDP_MAX     1472 /* Datos por datagrama (sin fragmentar). */
 
 #define MNET_MAX_SOCKETS 32  /* Por programa. */
 #define MNET_FOREVER     0xffffffffu
@@ -44,13 +48,14 @@
 #define MNET_EBADF      (-20)
 #define MNET_EWOULDBLOCK (-21)
 #define MNET_EINVAL     (-22)
-#define MNET_EDENIED    (-23) /* App aislada: sin permiso de red. */
+#define MNET_EDENIED    (-23) /* App aislada o bloqueada en el cortafuegos: sin red. */
 #define MNET_ENOTCONN   (-24)
 #define MNET_EISCONN    (-25)
 #define MNET_ETOOMANY   (-26)
-#define MNET_EPROTO     (-27) /* Tipo de socket que MONE aún no tiene (UDP...). */
+#define MNET_EPROTO     (-27) /* Tipo de socket que MONE aún no tiene. */
 #define MNET_EINTR      (-28)
 #define MNET_EFAULT     (-29)
+#define MNET_EMSGSIZE   (-30) /* Datagrama demasiado grande (o cortado al recibir). */
 
 struct mnet_req {
     uint32_t id;

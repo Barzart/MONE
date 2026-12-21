@@ -198,6 +198,14 @@ The full plan (architecture, stages, tools, license and comparison with ReactOS 
   - What each card hands over is measured before it is copied; if the RTL8139 ring looks broken, it is restarted.
   - The automatic test now uses a different card in each configuration: e1000, e1000e, virtio-net and RTL8139, all with DHCP, ping, downloads and Winsock.
   - Next: the modern Realtek (RTL8111/8168, the most common in today's PCs), firewall, UDP for programs, TLS for `https://` and Wi-Fi.
+- **Network, part 5: UDP for programs and a firewall.**
+  - **UDP in Winsock**: Windows programs can now use `sendto`, `recvfrom`, `connect`, `send`, `recv` and `select` with UDP sockets (network games, calls, their own DNS...). Each socket receives on a random port; a fixed port cannot be requested yet, so programs still cannot act as servers.
+  - A UDP socket only receives what is addressed to MONE (no broadcasts) and, if the program used `connect`, only what that address and port send. If the program does not read, extra datagrams are dropped (up to 16 can wait).
+  - **Per-program firewall**: `cortafuegos` shows the programs without network; `cortafuegos bloquear <program>` and `cortafuegos permitir <program>` (administrators only) take the network away or give it back. Blocking cuts the connections the program already had open right away.
+  - Programs opened by a blocked program also have no network, so it cannot get around the rule by starting a copy of itself under another name.
+  - The rules are saved in `/configuracion/cortafuegos.txt`, which only the system can read or change: no program can unblock itself.
+  - Test program `udp.exe`: talks UDP to an echo server (`scripts/eco-udp.py`) and checks that a datagram from another port does not get into a connected socket. The automatic test also blocks `internet.exe` with the firewall (Windows tells it "no permission") and allows it again.
+  - Next: TLS for `https://`, the modern Realtek (RTL8111/8168) and Wi-Fi.
 
 Next in the plan: more Windows programs and, at the end, MONE 0.1 on USB.
 

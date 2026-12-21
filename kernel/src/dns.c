@@ -114,8 +114,9 @@ static bool read_name(const uint8_t *p, size_t len, size_t *pos, char *out) {
     return true;
 }
 
-static void on_reply(struct netif *nif, ip4_t src, uint16_t src_port, ip4_t dst,
+static void on_reply(struct netif *nif, ip4_t src, uint16_t src_port, ip4_t dst, uint16_t dst_port,
                      const uint8_t *p, size_t len) {
+    (void)dst_port;
     (void)nif;
     (void)dst;
     if (q.done || src != q.server || src_port != 53 || len < 12 || net_get16(p) != q.id) {

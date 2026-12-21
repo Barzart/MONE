@@ -31,7 +31,7 @@ int memcmp(const void *a, const void *b, size_t n);
 #define ARP_TTL_S   300   /* Una dirección aprendida se vuelve a preguntar a los 5 minutos. */
 #define ARP_WAIT_S  3     /* Sin respuesta en 3 s: se olvida (y el paquete en espera). */
 
-#define UDP_LISTENERS 8
+#define UDP_LISTENERS 160   /* DHCP, DNS y los sockets UDP de los programas. */
 #define ICMP_REPLIES_PER_S 50  /* Respuestas de ping por segundo como máximo. */
 
 static struct spinlock net_lock;
@@ -457,7 +457,7 @@ static void udp_input(struct netif *nif, ip4_t src, ip4_t dst, const uint8_t *p,
     uint16_t port = net_get16(p + 2);
     for (int i = 0; i < UDP_LISTENERS; i++) {
         if (udp_listeners[i].handler != NULL && udp_listeners[i].port == port) {
-            udp_listeners[i].handler(nif, src, net_get16(p), dst, p + UDP_HDR, ulen - UDP_HDR);
+            udp_listeners[i].handler(nif, src, net_get16(p), dst, port, p + UDP_HDR, ulen - UDP_HDR);
             return;
         }
     }
