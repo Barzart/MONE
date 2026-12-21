@@ -32,8 +32,9 @@ hace público y, si quieres, aparece tu nombre como quien lo encontró.
   descartan fragmentos IP, paquetes falsificados y ecos a la difusión; las
   respuestas de ping tienen un límite por segundo; la tabla ARP no acepta
   respuestas que nadie pidió; MONE no abre ningún puerto (no hay servidores
-  escuchando). Una prueba automática ataca a MONE con un enrutador falso
-  (`scripts/red-hostil.py`).
+  escuchando). DNS con puerto y número al azar, y TCP que solo acepta un RST
+  con el número exacto. Una prueba automática ataca a MONE con un enrutador
+  falso (`scripts/red-hostil.py`): DHCP, ARP, DNS y TCP falsos.
 
 Todavía no hay cifrado del disco: quien saca el disco y lo lee en otra PC ve
 los archivos. Viene más adelante (ver el plan). MONE es un proyecto joven: no
@@ -69,8 +70,10 @@ becomes public and, if you want, you are credited as the finder.
 - Network: every incoming packet is measured and checked before it is used;
   IP fragments, forged packets and echoes to the broadcast address are
   dropped; ping replies are rate-limited; the ARP table does not accept
-  replies nobody asked for; MONE opens no ports (no servers listening). An
-  automatic test attacks MONE with a fake router (`scripts/red-hostil.py`).
+  replies nobody asked for; MONE opens no ports (no servers listening). DNS
+  uses a random port and number, and TCP only accepts a RST with the exact
+  number. An automatic test attacks MONE with a fake router
+  (`scripts/red-hostil.py`): fake DHCP, ARP, DNS and TCP.
 
 There is no disk encryption yet: anyone who takes the disk out and reads it on
 another PC sees the files. It comes later (see the plan). MONE is a young

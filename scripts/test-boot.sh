@@ -22,7 +22,8 @@
 #      el primer usuario, otro usuario normal no puede tocar lo ajeno y una
 #      contraseña equivocada no entra; una app aislada solo toca lo suyo,
 #   6c. la red (cable): la tarjeta Intel e1000 o e1000e recibe una
-#      dirección por DHCP del "enrutador" de QEMU y "ping 10.0.2.2" contesta;
+#      dirección por DHCP del "enrutador" de QEMU, "ping 10.0.2.2" contesta
+#      y se descarga por HTTP (TCP) de scripts/servidor-http.py, también 1 MiB;
 #      con RED_HOSTIL, un enrutador falso (scripts/red-hostil.py) le manda
 #      paquetes rotos y engañosos y MONE debe aguantarlos,
 #   7. el escritorio: se abre, se arrastra una ventana con el mouse, un clic
@@ -211,6 +212,19 @@ probar() {
             teclear "$sock" "red"
             esperar "$log" "DNS 10.0.2.3" || resultado="FALLO (comando red)"
         fi
+        if [ "$resultado" = "OK" ]; then
+            # TCP: descargas del servidor de prueba (scripts/servidor-http.py).
+            teclear "$sock" "descargar http://10.0.2.100/hola.txt"
+            esperar "$log" "Hola desde el servidor de prueba. Ñandú y camarón." || resultado="FALLO (descarga por HTTP)"
+            teclear "$sock" "descargar http://10.0.2.100/mover"
+            esperar "$log" "La pagina se movio (301) a: http://10.0.2.100/hola.txt" || resultado="FALLO (redireccion HTTP)"
+        fi
+        if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
+            teclear "$sock" "descargar http://10.0.2.100/grande.bin /usuarios/arturo/grande.bin"
+            esperar "$log" "Descargado: /usuarios/arturo/grande.bin (1048576 bytes)" || resultado="FALLO (descarga de 1 MiB)"
+            teclear "$sock" "suma /usuarios/arturo/grande.bin"
+            esperar "$log" "CRC32 $SUMA_GRANDE" || resultado="FALLO (la descarga de 1 MiB llego cambiada)"
+        fi
         ;;
     " "*" -nic none"*)
         if [ "$resultado" = "OK" ]; then
@@ -221,8 +235,15 @@ probar() {
     if [ "$resultado" = "OK" ] && [ -n "${RED_HOSTIL:-}" ]; then
         esperar "$log" "red0 conectada: IP 192.168.77.50/24" || resultado="FALLO (la red hostil engano al DHCP)"
         sleep 3
-        teclear "$sock" "ping 192.168.77.1"
-        esperar "$log" "Ping a 192.168.77.1: 4 enviados, 4 recibidos" || resultado="FALLO (ping en la red hostil)"
+        # DNS: prueba.mone debe ser 192.168.77.1 pese a las respuestas falsas.
+        teclear "$sock" "ping prueba.mone"
+        esperar "$log" "Ping a 192.168.77.1: 4 enviados, 4 recibidos" || resultado="FALLO (DNS o ping en la red hostil)"
+        teclear "$sock" "dns noexiste.mone"
+        esperar "$log" "No se encontro 'noexiste.mone': ese nombre no existe" || resultado="FALLO (DNS de un nombre que no existe)"
+        # TCP: RST y datos falsos durante la descarga.
+        teclear "$sock" "descargar http://prueba.mone/tcp"
+        esperar "$log" "TCP resistente: OK" || resultado="FALLO (un ataque corto la conexion TCP)"
+        if grep -aq "MALO" "$log"; then resultado="FALLO (datos TCP falsos entraron en la descarga)"; fi
         esperar "$hostil" "RED HOSTIL" || resultado="FALLO (la prueba de red hostil no termino)"
         if [ "$resultado" = "OK" ] && ! grep -q "RED HOSTIL: OK" "$hostil"; then
             resultado="FALLO ($(head -1 "$hostil"))"
@@ -555,16 +576,19 @@ probar() {
 # Lo que guarda el Bloc de notas: la línea escrita, copiada y pegada.
 SUMA_NOTA=$(python3 -c "import zlib;print('%08x' % zlib.crc32(b'Hola desde el Bloc de notas.\\r\\n' * 2))")
 SUMA_PLAN=$(python3 -c "import zlib;print('%08x' % zlib.crc32(open('docs/plan.md','rb').read()))")
+SUMA_GRANDE=$(python3 scripts/servidor-http.py --suma)
+# Servidor web de prueba: QEMU lo abre por cada conexión a 10.0.2.100:80.
+WEB="guestfwd=tcp:10.0.2.100:80-cmd:python3 $(pwd)/scripts/servidor-http.py"
 SUMA_FRAGMENTADO=$(python3 scripts/make-ntfs-disk.py --sumas | cut -d" " -f1)
 
 # Red: cada configuración prueba otra tarjeta (o ninguna).
-NTFS=build/disco-ntfs.img probar bios-mbr-ntfs build/disco-mbr.img -m 512M -nic user,model=e1000
+NTFS=build/disco-ntfs.img probar bios-mbr-ntfs build/disco-mbr.img -m 512M -nic "user,model=e1000,$WEB"
 # Procesador con las protecciones SMEP, SMAP y UMIP (etapa 7b); las demás
 # configuraciones prueban un procesador sin ellas.
 CPU_SEGURO="qemu64,+smep,+smap,+umip,+rdrand"
-probar uefi-gpt build/disco-gpt.img -m 512M -bios "$OVMF" -cpu "$CPU_SEGURO" -nic user,model=e1000e
+probar uefi-gpt build/disco-gpt.img -m 512M -bios "$OVMF" -cpu "$CPU_SEGURO" -nic "user,model=e1000e,$WEB"
 probar uefi-nvme-gpt nvme:build/disco-gpt.img -m 512M -bios "$OVMF" -nic none
-probar bios-4cpu-4g-gpt build/disco-gpt.img -m 4G -smp 4 -cpu "$CPU_SEGURO" -nic user,model=e1000e
+probar bios-4cpu-4g-gpt build/disco-gpt.img -m 4G -smp 4 -cpu "$CPU_SEGURO" -nic "user,model=e1000e,$WEB"
 RED_HOSTIL=1 probar bios-sin-disco - -m 512M -nic none
 
 exit "$fallos"

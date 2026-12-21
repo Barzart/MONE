@@ -10,7 +10,11 @@ malformados o engañosos. MONE debe:
     eco a la difusión, paquetes que fingen venir de MONE) sin colgarse,
   * contestar un ping válido,
   * limitar las respuestas a una inundación de pings,
-  * no dejar que una respuesta ARP falsa cambie la MAC del enrutador.
+  * no dejar que una respuesta ARP falsa cambie la MAC del enrutador,
+  * DNS: no creer respuestas falsas (otro número, otro puerto, otra
+    pregunta, nombres con bucles) y resolver prueba.mone a 192.168.77.1,
+  * TCP: no dejar que un RST o datos con números falsos corten o ensucien
+    una descarga (http://prueba.mone/tcp).
 
 Uso: red-hostil.py <puerto-propio> <puerto-de-qemu> <archivo-resultado>
 Escribe "RED HOSTIL: OK" o "RED HOSTIL: FALLO (...)" en el archivo.
@@ -92,6 +96,35 @@ respuestas = {}        # id de eco -> cuántas respuestas
 macs_de_ping = []      # MAC destino de cada ping de MONE al enrutador
 envenenado = False
 fase = "dhcp"
+dns_falsos_mandados = False
+tcp = {}               # estado de la conexión de MONE al puerto 80
+tcp_ok = False
+
+
+def tcp_seg(sport, dport, seq, ack, banderas, datos=b"", opciones=b""):
+    largo_cab = 20 + len(opciones)
+    t = struct.pack("!HHIIBBHHH", sport, dport, seq & 0xFFFFFFFF, ack & 0xFFFFFFFF,
+                    (largo_cab // 4) << 4, banderas, 65535, 0, 0) + opciones + datos
+    pseudo = IP_ROUTER + IP_MONE + struct.pack("!BBH", 0, 6, len(t))
+    t = t[:16] + struct.pack("!H", suma(pseudo + t)) + t[18:]
+    return eth(mac_mone, 0x0800, ip(IP_ROUTER, IP_MONE, 6, t))
+
+
+def dns_respuesta(pregunta, ident, puerto_mone, ip_resp, origen=53, nombre=None, rcode=0, cuerpo=None):
+    """Arma una respuesta DNS a la pregunta (bytes de la sección pregunta)."""
+    cab = struct.pack("!HHHHHH", ident, 0x8180 | rcode, 1, 0 if ip_resp is None and cuerpo is None else 1, 0, 0)
+    q = pregunta if nombre is None else nombre
+    r = b""
+    if cuerpo is not None:
+        r = cuerpo
+    elif ip_resp is not None:
+        r = b"\xc0\x0c" + struct.pack("!HHIH", 1, 1, 300, 4) + socket.inet_aton(ip_resp)
+    datos = cab + q + r
+    return eth(mac_mone, 0x0800, ip(IP_ROUTER, IP_MONE, 17, udp(IP_ROUTER, IP_MONE, origen, puerto_mone, datos)))
+
+
+def nombre_dns(texto):
+    return b"".join(bytes([len(p)]) + p.encode() for p in texto.split(".")) + b"\0" + struct.pack("!HH", 1, 1)
 fin = time.time() + 150
 
 
@@ -172,6 +205,54 @@ while time.time() < fin:
                 fase = "hostil"
                 time.sleep(1)
                 hostiles()
+    elif proto == 17 and len(carga) >= 8 + 12 and struct.unpack("!H", carga[2:4])[0] == 53:
+        puerto = struct.unpack("!H", carga[0:2])[0]
+        d = carga[8:]
+        ident = struct.unpack("!H", d[0:2])[0]
+        pregunta = d[12:]
+        if pregunta == nombre_dns("prueba.mone"):
+            # Primero respuestas falsas, todas con otra dirección (.66).
+            mandar(dns_respuesta(pregunta, ident ^ 0x5555, puerto, "192.168.77.66"))           # otro número
+            mandar(dns_respuesta(pregunta, ident, puerto, "192.168.77.66", origen=5353))       # otro puerto
+            mandar(dns_respuesta(pregunta, ident, puerto ^ 1, "192.168.77.66"))                # a otro puerto de MONE
+            mandar(dns_respuesta(pregunta, ident, puerto, "192.168.77.66", nombre=nombre_dns("otra.mone")))
+            # La respuesta empieza en el byte 29 (12 + 17): un puntero a sí misma.
+            bucle = b"\xc0\x1d" + struct.pack("!HHIH", 1, 1, 300, 4) + socket.inet_aton("192.168.77.66")
+            mandar(dns_respuesta(pregunta, ident, puerto, None, cuerpo=bucle))                 # puntero a sí mismo
+            mandar(dns_respuesta(pregunta, ident, puerto, None, cuerpo=b"\xc0\x0c" + struct.pack("!HHIH", 1, 1, 300, 200)))
+            ajeno = nombre_dns("otra.mone")[:-4] + struct.pack("!HHIH", 1, 1, 300, 4) + socket.inet_aton("192.168.77.66")
+            mandar(dns_respuesta(pregunta, ident, puerto, None, cuerpo=ajeno))             # A de otro nombre
+            mandar(dns_respuesta(pregunta, ident, puerto, "192.168.77.1"))
+            dns_falsos_mandados = True
+        else:
+            mandar(dns_respuesta(pregunta, ident, puerto, None, rcode=3))                      # no existe
+    elif proto == 6 and len(carga) >= 20 and struct.unpack("!H", carga[2:4])[0] == 80:
+        sport = struct.unpack("!H", carga[0:2])[0]
+        seq, ack = struct.unpack("!II", carga[4:12])
+        banderas = carga[13]
+        datos = carga[(carga[12] >> 4) * 4:]
+        if banderas & 0x02:      # SYN
+            tcp = {"puerto": sport, "mio": 7000, "suyo": seq + 1}
+            mandar(tcp_seg(80, sport, 7000, seq + 1, 0x12, opciones=struct.pack("!BBH", 2, 4, 1460)))
+        elif tcp and sport == tcp["puerto"] and datos and not tcp.get("contestado"):
+            tcp["contestado"] = True
+            suyo = seq + len(datos)
+            mio = tcp["mio"] + 1
+            # Ataques: RST dentro de la ventana pero no exacto, RST lejano, SYN,
+            # datos fuera de orden y un ACK de algo que MONE nunca mandó.
+            mandar(tcp_seg(80, sport, mio + 5000, 0, 0x04))
+            mandar(tcp_seg(80, sport, mio + 9000000, 0, 0x04))
+            mandar(tcp_seg(80, sport, mio, suyo, 0x02))
+            mandar(tcp_seg(80, sport, mio + 100, suyo, 0x18, b"MALO MALO"))
+            mandar(tcp_seg(80, sport, mio, suyo + 99999, 0x10))
+            mandar(tcp_seg(80, sport, mio, suyo, 0x10, b"HTTP/1.0 200 OK\r\n\r\n"))
+            mandar(tcp_seg(80, sport, mio + 19, suyo, 0x19, b"TCP resistente: OK\n"))
+            tcp["fin"] = mio + 19 + 19 + 1
+        elif tcp and sport == tcp["puerto"] and banderas & 0x01:   # FIN de MONE
+            mandar(tcp_seg(80, sport, tcp["fin"], seq + 1, 0x10))
+            tcp_ok = True
+        if tcp_ok and len(macs_de_ping) >= 4:
+            break
     elif proto == 1 and len(carga) >= 8:
         tipo, ident, seq = carga[0], struct.unpack("!H", carga[4:6])[0], struct.unpack("!H", carga[6:8])[0]
         if tipo == 0:
@@ -189,7 +270,7 @@ while time.time() < fin:
                 mandar(eth(mac_mone, 0x0806, falsa, origen=MAC_MALA))
                 pregunta = struct.pack("!HHBBH", 1, 0x0800, 6, 4, 1) + MAC_MALA + IP_ROUTER + b"\0" * 6 + IP_MONE
                 mandar(eth(DIFUSION, 0x0806, pregunta, origen=MAC_MALA))
-            if len(macs_de_ping) >= 4:
+            if len(macs_de_ping) >= 4 and tcp_ok:
                 break
 
 if fase != "hostil":
@@ -204,6 +285,10 @@ if inundacion == 0 or inundacion > 110:
     fallos.append("contesto %d de 200 pings de una inundacion" % inundacion)
 if len(macs_de_ping) < 4:
     fallos.append("solo llegaron %d pings de MONE" % len(macs_de_ping))
+if not dns_falsos_mandados:
+    fallos.append("MONE no pregunto por prueba.mone")
+if not tcp_ok:
+    fallos.append("la descarga TCP no termino bien")
 if any(m != MAC_ROUTER for m in macs_de_ping):
     fallos.append("una respuesta ARP falsa cambio la MAC del enrutador")
 

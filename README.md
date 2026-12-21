@@ -176,9 +176,17 @@ El plan completo (arquitectura, etapas, herramientas, licencia y comparación co
   - Comandos nuevos: `red` (tarjetas, dirección IP, DNS y paquetes) y `ping <ip>`.
   - Seguridad: todo lo que llega de la red se trata como hostil. Se miden las cabeceras antes de leerlas, se comprueban las sumas de control, se descartan los fragmentos IP, los paquetes que fingen venir de MONE y los ecos a la difusión, se limitan las respuestas de ping (50 por segundo) y la tabla ARP no deja que una respuesta falsa cambie la dirección del enrutador (contra el "envenenamiento de ARP").
   - La prueba automática usa la e1000 y la e1000e: obtiene la dirección por DHCP y hace ping a la puerta de enlace. Otra prueba conecta MONE a un enrutador falso (`scripts/red-hostil.py`) que le manda ofertas DHCP falsas, paquetes rotos, una inundación de pings y respuestas ARP falsas: MONE debe aguantar todo y seguir funcionando.
-  - Siguiente: DNS (nombres como `ejemplo.com`) y TCP, después Winsock para los programas de Windows, más tarjetas (virtio-net, Realtek) y wifi.
 
-Siguiente según el plan: la red (DNS y TCP), más programas de Windows y, al final, MONE 0.1 en USB.
+- **Red, parte 2: nombres (DNS), conexiones (TCP) y descargas.**
+  - **DNS**: MONE convierte nombres como `ejemplo.com` en direcciones, preguntando a los servidores que dio el DHCP, y guarda las respuestas un rato (máximo 1 hora).
+  - **TCP**: MONE abre conexiones a otras computadoras, con reenvío de lo que se pierde y control de la ventana (64 KiB). Solo conexiones de salida: MONE sigue sin escuchar en ningún puerto.
+  - Comandos nuevos: `dns <nombre>`, `descargar http://... [archivo]` (sin archivo muestra el texto) y `conexiones`. `ping` también acepta nombres. HTTPS (cifrado) llega más adelante con TLS.
+  - Seguridad DNS: cada pregunta sale de un puerto al azar con un número al azar; solo se cree una respuesta del servidor preguntado, con ese número, la misma pregunta y direcciones del nombre preguntado. Los nombres se leen con límites (contra bucles y paquetes cortados).
+  - Seguridad TCP: número inicial y puerto al azar; un RST solo corta la conexión si trae el número exacto (RFC 5961), un SYN no la reinicia y los datos fuera de orden se descartan. La dirección de `descargar` se revisa para que nadie meta cabeceras falsas.
+  - La prueba automática descarga de un servidor web de prueba (`scripts/servidor-http.py`) un texto, una redirección y 1 MiB que se revisa con su CRC32. El enrutador falso ahora también manda respuestas DNS falsas y ataca la conexión TCP con RST, SYN y datos falsos durante una descarga.
+  - Siguiente: Winsock para los programas de Windows, más tarjetas (virtio-net, Realtek), cortafuegos y wifi.
+
+Siguiente según el plan: la red (Winsock), más programas de Windows y, al final, MONE 0.1 en USB.
 
 ## Compilar y probar
 
