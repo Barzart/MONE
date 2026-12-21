@@ -34,6 +34,16 @@ hace público y, si quieres, aparece tu nombre como quien lo encontró.
   administradores): las reglas viven en `/configuracion`, que ningún programa
   puede tocar; los hijos de un programa bloqueado también quedan sin red, y
   bloquear corta enseguida sus conexiones abiertas.
+- HTTPS: TLS 1.3 solamente (X25519, ChaCha20-Poly1305, AES-128-GCM),
+  certificado siempre revisado (cadena hasta una autoridad de
+  `/sistema/certificados`, fechas, nombre del sitio solo por subjectAltName,
+  cA, uso de clave, largo de cadena, restricciones de nombres, extensiones
+  críticas desconocidas = rechazo), sin SHA-1, RSA de al menos 2048 bits,
+  cifrado sin tiempos que dependan de la clave, y secretos borrados al
+  cerrar. `make prueba-cripto` lo prueba con AddressSanitizer y
+  certificados alterados al azar. Los discos de prueba traen además
+  `/sistema/certificados/pruebas.der` (autoridades de prueba): un MONE de
+  verdad no debe traerlo.
 - UDP para los programas: puerto al azar, sin difusión, sin puertos fijos
   (no hay servidores), cola de tamaño fijo por socket y, con `connect`, solo
   se acepta lo que manda esa dirección.
@@ -82,6 +92,15 @@ becomes public and, if you want, you are credited as the finder.
   only): the rules live in `/configuracion`, which no program can touch;
   children of a blocked program also have no network, and blocking cuts its
   open connections right away.
+- HTTPS: TLS 1.3 only (X25519, ChaCha20-Poly1305, AES-128-GCM), the
+  certificate is always checked (chain up to an authority in
+  `/sistema/certificados`, dates, site name only through subjectAltName, cA,
+  key usage, path length, name constraints, unknown critical extensions =
+  refused), no SHA-1, RSA of at least 2048 bits, encryption without
+  key-dependent timing, and secrets wiped on close. `make prueba-cripto`
+  tests it with AddressSanitizer and randomly altered certificates. Test
+  disks also carry `/sistema/certificados/pruebas.der` (test authorities): a
+  real MONE must not ship it.
 - UDP for programs: random port, no broadcast, no fixed ports (no servers),
   a fixed-size queue per socket and, after `connect`, only what that address
   sends is accepted.

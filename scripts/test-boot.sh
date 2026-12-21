@@ -26,7 +26,9 @@
 #      dirección por DHCP del "enrutador" de QEMU, "ping 10.0.2.2" contesta
 #      y se descarga por HTTP (TCP) de scripts/servidor-http.py, también 1 MiB;
 #      un programa de Windows (internet.exe) descarga con Winsock y, aislado,
-#      no tiene red; udp.exe usa UDP contra un eco (scripts/eco-udp.py), y
+#      no tiene red; HTTPS (TLS 1.3) contra scripts/servidor-https.py, que
+#      también prueba certificados malos y un servidor TLS 1.2; udp.exe usa
+#      UDP contra un eco (scripts/eco-udp.py), y
 #      un programa bloqueado con "cortafuegos" no tiene red hasta permitirlo;
 #      con RED_HOSTIL, un enrutador falso (scripts/red-hostil.py) le manda
 #      paquetes rotos y engañosos y MONE debe aguantarlos,
@@ -228,6 +230,34 @@ probar() {
             esperar "$log" "Descargado: /usuarios/arturo/grande.bin (1048576 bytes)" || resultado="FALLO (descarga de 1 MiB)"
             teclear "$sock" "suma /usuarios/arturo/grande.bin"
             esperar "$log" "CRC32 $SUMA_GRANDE" || resultado="FALLO (la descarga de 1 MiB llego cambiada)"
+        fi
+        if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
+            # HTTPS (TLS 1.3) contra scripts/servidor-https.py, con las
+            # autoridades de prueba de /sistema/certificados/pruebas.der.
+            teclear "$sock" "descargar https://10.0.2.101/hola.txt"
+            esperar "$log" "Conexion segura: TLS 1.3, ChaCha20-Poly1305" || resultado="FALLO (HTTPS con ChaCha20 y certificado ECDSA)"
+            esperar_n "$log" "Hola desde el servidor de prueba. Ñandú y camarón." 2 || resultado="FALLO (HTTPS no descargo hola.txt)"
+            teclear "$sock" "descargar https://10.0.2.101:444/hola.txt"
+            esperar "$log" "Conexion segura: TLS 1.3, AES-128-GCM" || resultado="FALLO (HTTPS con AES-GCM y certificado RSA)"
+            esperar_n "$log" "Hola desde el servidor de prueba. Ñandú y camarón." 3 || resultado="FALLO (HTTPS con AES no descargo hola.txt)"
+            teclear "$sock" "descargar https://10.0.2.101/grande.bin /usuarios/arturo/segura.bin"
+            esperar "$log" "Descargado: /usuarios/arturo/segura.bin (1048576 bytes)" || resultado="FALLO (descarga de 1 MiB por HTTPS)"
+            teclear "$sock" "suma /usuarios/arturo/segura.bin"
+            esperar_n "$log" "CRC32 $SUMA_GRANDE" 2 || resultado="FALLO (la descarga segura de 1 MiB llego cambiada)"
+            # Certificados malos: no se descarga nada.
+            teclear "$sock" "descargar https://10.0.2.101:445/hola.txt"
+            esperar "$log" "el certificado del servidor esta vencido" || resultado="FALLO (HTTPS acepto un certificado vencido)"
+            teclear "$sock" "descargar https://10.0.2.101:446/hola.txt"
+            esperar "$log" "el certificado es de otro sitio" || resultado="FALLO (HTTPS acepto un certificado de otro sitio)"
+            teclear "$sock" "descargar https://10.0.2.101:447/hola.txt"
+            esperar "$log" "no lo firmo ninguna autoridad de confianza" || resultado="FALLO (HTTPS acepto una autoridad desconocida)"
+            teclear "$sock" "descargar https://10.0.2.101:448/hola.txt"
+            esperar "$log" "no tenia permiso para firmar" || resultado="FALLO (HTTPS acepto un certificado firmado por quien no es autoridad)"
+            teclear "$sock" "descargar https://10.0.2.101:449/hola.txt"
+            esperar "$log" "solo habla TLS 1.2" || resultado="FALLO (HTTPS con un servidor TLS 1.2)"
+            if [ "$(grep -ac "Hola desde el servidor de prueba" "$log")" -gt 3 ]; then
+                resultado="FALLO (se descargo algo con un certificado malo)"
+            fi
         fi
         if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
             # Winsock: un programa de Windows descarga con ws2_32.dll; aislado no tiene red.
@@ -608,6 +638,16 @@ SUMA_PLAN=$(python3 -c "import zlib;print('%08x' % zlib.crc32(open('docs/plan.md
 SUMA_GRANDE=$(python3 scripts/servidor-http.py --suma)
 # Servidor web de prueba: QEMU lo abre por cada conexión a 10.0.2.100:80.
 WEB="guestfwd=tcp:10.0.2.100:80-cmd:python3 $(pwd)/scripts/servidor-http.py"
+# Servidores HTTPS de prueba en 10.0.2.101 (certificados de scripts/hacer-certificados.py):
+# 443 bueno (ECDSA), 444 bueno (RSA, solo AES), 445 vencido, 446 de otro sitio,
+# 447 de una autoridad desconocida, 448 firmado por quien no es autoridad, 449 solo TLS 1.2.
+C="$(pwd)/build/certificados/prueba"
+S="python3 $(pwd)/scripts/servidor-https.py"
+for p in "443 bueno-ec" "444 bueno-rsa --aes" "445 vencido" "446 otro-sitio" "447 desconocido" "448 sin-permiso" "449 bueno-ec --tls12"; do
+    set -- $p
+    WEB="$WEB,guestfwd=tcp:10.0.2.101:$1-cmd:$S $C/$2.pem $C/$2.key ${3:-}"
+done
+set --
 # Eco UDP en el anfitrión: MONE lo ve en 10.0.2.2:20780.
 python3 scripts/eco-udp.py 20780 &
 ECO_UDP=$!

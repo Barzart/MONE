@@ -17,25 +17,30 @@ def grande():
     return bytes((i * 7 + (i >> 9)) & 0xFF for i in range(1024 * 1024))
 
 
-if len(sys.argv) > 1 and sys.argv[1] == "--suma":
+if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "--suma":
     print("%08x" % zlib.crc32(grande()))
     sys.exit(0)
 
-entrada = sys.stdin.buffer
-linea = entrada.readline().decode("latin-1").split()
-while entrada.readline() not in (b"\r\n", b"\n", b""):
-    pass
-ruta = linea[1] if len(linea) > 1 else "/"
-extra = b""
-if ruta == "/hola.txt":
-    estado, cuerpo = b"200 OK", "Hola desde el servidor de prueba. Ñandú y camarón.\n".encode()
-elif ruta == "/grande.bin":
-    estado, cuerpo = b"200 OK", grande()
-elif ruta == "/mover":
-    estado, cuerpo, extra = b"301 Moved Permanently", b"", b"Location: http://10.0.2.100/hola.txt\r\n"
-else:
-    estado, cuerpo = b"404 Not Found", b"no existe\n"
-salida = sys.stdout.buffer
-salida.write(b"HTTP/1.0 " + estado + b"\r\nContent-Length: " + str(len(cuerpo)).encode() + b"\r\n" + extra + b"\r\n")
-salida.write(cuerpo)
-salida.flush()
+def responder(entrada, salida, esquema="http", servidor="10.0.2.100"):
+    """Lee la petición de entrada (un archivo binario) y escribe la respuesta."""
+    linea = entrada.readline().decode("latin-1").split()
+    while entrada.readline() not in (b"\r\n", b"\n", b""):
+        pass
+    ruta = linea[1] if len(linea) > 1 else "/"
+    extra = b""
+    if ruta == "/hola.txt":
+        estado, cuerpo = b"200 OK", "Hola desde el servidor de prueba. Ñandú y camarón.\n".encode()
+    elif ruta == "/grande.bin":
+        estado, cuerpo = b"200 OK", grande()
+    elif ruta == "/mover":
+        estado, cuerpo = b"301 Moved Permanently", b""
+        extra = ("Location: %s://%s/hola.txt\r\n" % (esquema, servidor)).encode()
+    else:
+        estado, cuerpo = b"404 Not Found", b"no existe\n"
+    salida.write(b"HTTP/1.0 " + estado + b"\r\nContent-Length: " + str(len(cuerpo)).encode() + b"\r\n" + extra + b"\r\n")
+    salida.write(cuerpo)
+    salida.flush()
+
+
+if __name__ == "__main__":
+    responder(sys.stdin.buffer, sys.stdout.buffer)
