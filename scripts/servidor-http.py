@@ -7,6 +7,8 @@ entrada estándar y la respuesta sale por la salida estándar.
   /hola.txt    texto corto con acentos
   /grande.bin  1 MiB de bytes conocidos (ver --suma)
   /mover       redirige (301) a /hola.txt
+  /trozos      texto en trozos (Transfer-Encoding: chunked)
+  /corto       promete 100 bytes y manda 10 (descarga cortada)
   otro         404
 """
 import sys
@@ -32,6 +34,21 @@ def responder(entrada, salida, esquema="http", servidor="10.0.2.100"):
         estado, cuerpo = b"200 OK", "Hola desde el servidor de prueba. Ñandú y camarón.\n".encode()
     elif ruta == "/grande.bin":
         estado, cuerpo = b"200 OK", grande()
+    elif ruta == "/trozos":
+        # En trozos (chunked), aunque se pidió HTTP/1.0: el cliente debe entenderlos.
+        cuerpo = "Hola en trozos. Ñandú.\n".encode()
+        salida.write(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")
+        for i in range(0, len(cuerpo), 5):
+            t = cuerpo[i:i + 5]
+            salida.write(b"%x;x=1\r\n%s\r\n" % (len(t), t))
+        salida.write(b"0\r\nX-Final: si\r\n\r\n")
+        salida.flush()
+        return
+    elif ruta == "/corto":
+        # Promete 100 bytes y manda 10: el cliente no debe darlo por bueno.
+        salida.write(b"HTTP/1.0 200 OK\r\nContent-Length: 100\r\n\r\n0123456789")
+        salida.flush()
+        return
     elif ruta == "/mover":
         estado, cuerpo = b"301 Moved Permanently", b""
         extra = ("Location: %s://%s/hola.txt\r\n" % (esquema, servidor)).encode()

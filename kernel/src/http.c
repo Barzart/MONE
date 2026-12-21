@@ -115,16 +115,6 @@ struct conn {
     struct tls *tls;
 };
 
-static int64_t io_read(void *ctx, void *buf, size_t len, uint32_t timeout_ms) {
-    int64_t n = tcp_read(ctx, buf, len, timeout_ms);
-    if (n == NET_ETIMEOUT) return TLS_ETIMEOUT;
-    return n < 0 ? TLS_EIO : n;
-}
-
-static int64_t io_write(void *ctx, const void *buf, size_t len) {
-    return tcp_write(ctx, buf, len);
-}
-
 static int64_t conn_read(struct conn *c, void *buf, size_t len) {
     return c->tls != NULL ? tls_read(c->tls, buf, len, READ_MS) : tcp_read(c->tcp, buf, len, READ_MS);
 }
@@ -194,11 +184,8 @@ void net_cmd_download(char *args) {
         return;
     }
     if (u.secure) {
-        const struct x509_cert *roots;
-        int root_count = certs_roots(&roots);
-        struct tls_io io = { cn.tcp, io_read, io_write };
         int cert_err;
-        cn.tls = tls_connect(&io, u.host, certs_now(), roots, root_count, &err, &cert_err);
+        cn.tls = tls_over_tcp(cn.tcp, u.host, NULL, NULL, NULL, &err, &cert_err);
         if (cn.tls == NULL) {
             kprintf("Conexion segura rechazada: %s.\n", tls_error_text(err, cert_err));
             if (err == TLS_ECERT) kprintf("No se descargo nada: el sitio podria no ser quien dice ser.\n");
@@ -338,6 +325,6 @@ out:
     kfree(head);
     kfree(buf);
 out_conn:
-    if (cn.tls != NULL) tls_close(cn.tls);
+    if (cn.tls != NULL) tls_over_tcp_close(cn.tls);
     tcp_close(cn.tcp);
 }

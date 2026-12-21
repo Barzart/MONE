@@ -22,6 +22,8 @@
  * El cortafuegos (firewall.c) se revisa en cada llamada: si un
  * administrador bloquea un programa, sus sockets dejan de servir enseguida. */
 #include "netsock.h"
+#include "certstore.h"
+#include "crypto.h"
 #include "firewall.h"
 #include "heap.h"
 #include "monenet.h"
@@ -31,6 +33,7 @@
 #include "random.h"
 #include "sched.h"
 #include "spinlock.h"
+#include "tls.h"
 #include "timer.h"
 #include "usercopy.h"
 
@@ -61,6 +64,10 @@ struct udp_sock {
 struct ksock {
     int type;                /* 1 = TCP, 2 = UDP. */
     struct tcp_conn *conn;   /* TCP: NULL hasta connect. */
+    struct tls *tls;         /* TCP con TLS (MNET_TLS); NULL si va sin cifrar. */
+    int tls_starting;        /* 1 mientras se hace el saludo TLS. */
+    int wlock;               /* Candado de escritura de TLS (varios hilos). */
+    int rlock;               /* Candado de lectura de TLS: un solo hilo descifra a la vez. */
     struct udp_sock *udp;    /* UDP. */
     int refs;                /* La tabla + cada llamada en curso. */
 };
@@ -143,6 +150,7 @@ static void put(struct ksock *s) {
     bool last = --s->refs == 0;
     spin_unlock(&sock_lock, f);
     if (last) {
+        if (s->tls != NULL) tls_over_tcp_close(s->tls);   /* Manda el aviso de cierre. */
         if (s->conn != NULL) tcp_close(s->conn);
         if (s->udp != NULL) udp_free(s->udp);
         kfree(s);
@@ -306,6 +314,122 @@ static int32_t do_recv(struct ksock *s, struct mnet_req *r) {
     return result;
 }
 
+/* ---- TLS ---- */
+
+static void wlock(void *ctx) {
+    struct ksock *s = ctx;
+    while (__atomic_exchange_n(&s->wlock, 1, __ATOMIC_ACQUIRE)) thread_sleep_ms(1);
+}
+
+static void wunlock(void *ctx) {
+    struct ksock *s = ctx;
+    __atomic_store_n(&s->wlock, 0, __ATOMIC_RELEASE);
+}
+
+static int32_t do_tls(struct ksock *s, struct mnet_req *r) {
+    if (s->conn == NULL) return MNET_ENOTCONN;
+    int st = tcp_status(s->conn);
+    if (st & TCP_ST_CONNECTING) return MNET_ENOTCONN;
+    if (st & TCP_ST_ERROR) return MNET_ERESET;
+    char host[256];
+    if (r->len == 0 || r->len >= sizeof(host)) return MNET_EBADNAME;
+    if (!copy_from_user(host, r->buf, r->len)) return MNET_EFAULT;
+    host[r->len] = '\0';
+    for (uint32_t i = 0; i < r->len; i++) {
+        char c = host[i];
+        bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-';
+        if (!ok) return MNET_EBADNAME;
+    }
+    /* Un solo saludo por socket, aunque dos hilos lo pidan a la vez. */
+    if (__atomic_exchange_n(&s->tls_starting, 1, __ATOMIC_ACQUIRE) || s->tls != NULL) return MNET_EISCONN;
+    int err, cert_err;
+    struct tls *t = tls_over_tcp(s->conn, host, wlock, wunlock, s, &err, &cert_err);
+    if (t == NULL) {
+        __atomic_store_n(&s->tls_starting, 0, __ATOMIC_RELEASE);
+        if (err == TLS_ECERT) {
+            r->flags = (uint32_t)-cert_err;
+            return MNET_ECERT;
+        }
+        if (err == TLS_EOLD) return MNET_ETLSOLD;
+        if (err == TLS_ENOMEM) return MNET_ENOMEM;
+        if (err == TLS_ETIMEOUT) return MNET_ETIMEOUT;
+        return MNET_ETLS;
+    }
+    __atomic_store_n(&s->tls, t, __ATOMIC_RELEASE);
+    return 0;
+}
+
+static int32_t tls_errno(int64_t e) {
+    if (e == TLS_ETRUNC || e == TLS_EIO) return MNET_ERESET;
+    if (e == TLS_ENOMEM) return MNET_ENOMEM;
+    return MNET_ETLS;
+}
+
+static int32_t tls_send(struct ksock *s, struct mnet_req *r) {
+    uint8_t *buf = kmalloc(CHUNK);
+    if (buf == NULL) return MNET_ENOMEM;
+    uint32_t done = 0;
+    int32_t result = 0;
+    while (done < r->len) {
+        uint32_t n = r->len - done < CHUNK ? r->len - done : CHUNK;
+        if (!copy_from_user(buf, r->buf + done, n)) {
+            result = MNET_EFAULT;
+            break;
+        }
+        int64_t w = tls_write(s->tls, buf, n);
+        if (w < 0) {
+            result = tls_errno(w);
+            break;
+        }
+        done += n;
+    }
+    crypto_wipe(buf, CHUNK);
+    kfree(buf);
+    return done > 0 ? (int32_t)done : result;
+}
+
+static int32_t tls_recv(struct ksock *s, struct mnet_req *r) {
+    uint32_t want = r->len < CHUNK ? r->len : CHUNK;
+    if (want == 0) return 0;
+    uint8_t *buf = kmalloc(want);
+    if (buf == NULL) return MNET_ENOMEM;
+    uint64_t deadline = r->timeout_ms == MNET_FOREVER ? UINT64_MAX
+                      : timer_ticks() + (uint64_t)r->timeout_ms * TIMER_HZ / 1000;
+    int32_t result;
+    for (;;) {
+        /* Si ya hay algo en camino, tls_read espera el resto del registro. */
+        while (__atomic_exchange_n(&s->rlock, 1, __ATOMIC_ACQUIRE)) {
+            if (interrupted()) {
+                kfree(buf);
+                return MNET_EINTR;
+            }
+            thread_sleep_ms(1);
+        }
+        int64_t n = tls_read(s->tls, buf, want, (r->flags & MNET_NONBLOCK) ? 0 : 50);
+        __atomic_store_n(&s->rlock, 0, __ATOMIC_RELEASE);
+        if (n != TLS_ETIMEOUT) {
+            if (n > 0 && !copy_to_user(r->buf, buf, (size_t)n)) result = MNET_EFAULT;
+            else result = n >= 0 ? (int32_t)n : tls_errno(n);
+            break;
+        }
+        if (r->flags & MNET_NONBLOCK) {
+            result = MNET_EWOULDBLOCK;
+            break;
+        }
+        if (interrupted()) {
+            result = MNET_EINTR;
+            break;
+        }
+        if (timer_ticks() >= deadline) {
+            result = MNET_ETIMEOUT;
+            break;
+        }
+    }
+    crypto_wipe(buf, want);
+    kfree(buf);
+    return result;
+}
+
 /* ---- UDP ---- */
 
 static bool udp_dest_ok(ip4_t ip, uint16_t port) {
@@ -455,6 +579,7 @@ static int32_t do_poll(struct ksock *s) {
     int32_t r = 0;
     if (st & TCP_ST_CONNECTING) return MNET_POLL_PENDING;
     if (st & TCP_ST_READABLE) r |= MNET_POLL_READ;
+    if (s->tls != NULL && tls_pending(s->tls)) r |= MNET_POLL_READ;
     if (st & TCP_ST_WRITABLE) r |= MNET_POLL_WRITE;
     if (st & TCP_ST_ERROR) r |= MNET_POLL_ERROR;
     return r;
@@ -511,9 +636,17 @@ ntstatus net_socket_call(uint32_t code, uint64_t args) {
     switch (code) {
     case MNET_CONNECT:  result = do_connect(s, &r); break;
     case MNET_SEND:
-    case MNET_SENDTO:   result = do_send(s, &r); break;   /* TCP: la dirección no cuenta. */
+    case MNET_SENDTO:   /* TCP: la dirección no cuenta. */
+        result = s->tls != NULL ? tls_send(s, &r) : do_send(s, &r);
+        break;
     case MNET_RECV:
-    case MNET_RECVFROM: result = do_recv(s, &r); break;
+    case MNET_RECVFROM:
+        result = s->tls != NULL ? tls_recv(s, &r) : do_recv(s, &r);
+        break;
+    case MNET_TLS:
+        result = do_tls(s, &r);
+        if (result == MNET_ECERT && !copy_to_user(args, &r, sizeof(r))) result = MNET_EFAULT;
+        break;
     case MNET_SHUTDOWN:
         if (s->conn == NULL) {
             result = MNET_ENOTCONN;

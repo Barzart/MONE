@@ -213,7 +213,13 @@ El plan completo (arquitectura, etapas, herramientas, licencia y comparación co
   - Solo TLS 1.3: los servidores que solo hablan TLS 1.2 o anterior se rechazan con un aviso claro (hoy son pocos). Tampoco hay reanudación de sesión ni 0-RTT: menos código, menos ataques.
   - El cifrado se hace sin tablas ni ramas que dependan de la clave (para que no se pueda adivinar midiendo tiempos). Por eso AES es lento sin ayuda del procesador, y MONE prefiere ChaCha20.
   - Pruebas: `make prueba-cripto` compila el mismo código del kernel en Linux con AddressSanitizer y lo compara con la biblioteca `cryptography` de Python (vectores, unas 150 firmas, cadenas de certificados buenas y malas, 9000 certificados alterados al azar y conexiones TLS reales). La prueba de arranque descarga por HTTPS (también 1 MiB) y comprueba que se rechazan certificados vencidos, de otro sitio, de una autoridad desconocida, firmados por quien no es autoridad y servidores TLS 1.2.
-  - Siguiente: HTTPS para los programas de Windows (WinHTTP o Schannel), la Realtek moderna (RTL8111/8168) y wifi.
+- **Red, parte 7: HTTPS para los programas de Windows.**
+  - `winhttp.dll` y `wininet.dll` propias de MONE: las que usan los programas de Windows para bajar páginas (instaladores, actualizaciones, juegos...). WinHTTP: `WinHttpOpen`, `WinHttpConnect`, `WinHttpOpenRequest`, `WinHttpSendRequest`, `WinHttpReceiveResponse`, `WinHttpQueryHeaders`, `WinHttpReadData`, `WinHttpCrackUrl` y más. WinINet: `InternetOpenUrl`, `InternetReadFile`, `HttpOpenRequest`, `HttpSendRequest`, `HttpQueryInfo` y más (en A y W).
+  - HTTPS lo hace el kernel: un programa pide "hazlo seguro" (`MNET_TLS`, en `ws2_32.dll` como `MoneSocketTls`) y el kernel cifra con su TLS 1.3 y revisa el certificado. El programa no puede saltarse la revisión.
+  - Redirecciones (nunca de https a http), respuestas en trozos (chunked) y descargas cortadas (dan error en vez de un archivo a medias).
+  - Programa de prueba `web.exe`: baja por HTTPS con WinHTTP y WinINet (también 1 MiB), sigue una redirección y comprueba que cada certificado malo da su error de Windows (12037 vencido, 12038 otro sitio, 12045 autoridad desconocida, 12175 los demás).
+  - Por ahora: solo modo síncrono (sin `WINHTTP_FLAG_ASYNC`), sin proxy, sin caché ni cookies guardadas, sin FTP.
+  - Siguiente: la Realtek moderna (RTL8111/8168) y wifi.
 
 Siguiente según el plan: más programas de Windows y, al final, MONE 0.1 en USB.
 
@@ -249,7 +255,7 @@ La ISO `build/mone.iso` también se puede grabar en un USB para probar en una PC
 | `kernel/linker.ld` | Cómo se coloca el kernel en memoria |
 | `limine.conf` | Configuración del cargador de arranque |
 | `user/win/` | Programas de Windows de prueba (`.exe`), compilados con MinGW |
-| `user/sistema/` | DLL propias de MONE (`user32`, `gdi32`, `comdlg32`, `comctl32`, `shlwapi`, `shell32`, `oleaut32`, `ws2_32`) |
+| `user/sistema/` | DLL propias de MONE (`user32`, `gdi32`, `comdlg32`, `comctl32`, `shlwapi`, `shell32`, `oleaut32`, `ws2_32`, `winhttp`, `wininet`) |
 | `scripts/wine-parches/` | Arreglos pequeños a programas de Wine |
 | `fonts/` | MONE Letra, la letra del sistema (SIL OFL 1.1) |
 | `scripts/` | Descarga de dependencias, compilación de Wine y prueba de arranque |

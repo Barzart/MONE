@@ -120,7 +120,16 @@ static int read_full(struct tls *t, uint8_t *buf, size_t n, uint32_t first_ms) {
     return 1;
 }
 
+static int send_record_locked(struct tls *t, uint8_t type, const uint8_t *data, size_t len);
+
 static int send_record(struct tls *t, uint8_t type, const uint8_t *data, size_t len) {
+    if (t->io.lock != NULL) t->io.lock(t->io.ctx);
+    int r = send_record_locked(t, type, data, len);
+    if (t->io.unlock != NULL) t->io.unlock(t->io.ctx);
+    return r;
+}
+
+static int send_record_locked(struct tls *t, uint8_t type, const uint8_t *data, size_t len) {
     uint8_t *o = t->out;
     if (!t->wr.on) {
         o[0] = type;
@@ -626,9 +635,13 @@ static int post_handshake(struct tls *t) {
             if (t->hs_len != 0) return TLS_EPROTO;
             key_update(t, &t->rd);
             if (requested) {
+                /* Mandar el aviso y cambiar la clave de salida, sin que otro hilo escriba en medio. */
                 static const uint8_t ku[] = { HS_KEY_UPDATE, 0, 0, 1, 0 };
-                if (send_record(t, CT_HANDSHAKE, ku, sizeof(ku)) != 0) return TLS_EIO;
-                key_update(t, &t->wr);
+                if (t->io.lock != NULL) t->io.lock(t->io.ctx);
+                int e = send_record_locked(t, CT_HANDSHAKE, ku, sizeof(ku));
+                if (e == 0) key_update(t, &t->wr);
+                if (t->io.unlock != NULL) t->io.unlock(t->io.ctx);
+                if (e != 0) return TLS_EIO;
             }
         } else if (type == HS_NEW_TICKET) {
             consume_handshake(t, n, false);   /* MONE no guarda sesiones. */
@@ -713,6 +726,14 @@ void tls_close(struct tls *t) {
     aead_wipe(&t->wr.aead);
     crypto_wipe(t, sizeof(*t));
     kfree(t);
+}
+
+void *tls_io_ctx(const struct tls *t) {
+    return t->io.ctx;
+}
+
+bool tls_pending(const struct tls *t) {
+    return t->app_len > 0 || t->closed || t->error != 0;
 }
 
 const char *tls_cipher_name(const struct tls *t) {

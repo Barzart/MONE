@@ -47,7 +47,7 @@ WINE_PROGS := cmd notepad
 # shell32, oleaut32, shlwapi, comctl32, comdlg32 y ole32 para los programas,
 # y ws2_32 (Winsock) para que usen la red
 # (como el Bloc de notas de Wine o el Administrador de archivos de 7-Zip).
-MONE_DLLS := user32 gdi32 shell32 oleaut32 shlwapi comctl32 comdlg32 ole32 ws2_32
+MONE_DLLS := user32 gdi32 shell32 oleaut32 shlwapi comctl32 comdlg32 ole32 ws2_32 winhttp wininet
 MONE_DLL_FILES := $(patsubst %,$(BUILD)/sistema/%.dll,$(MONE_DLLS))
 # 7-Zip de consola (7za.exe): un programa real de Windows para probar MONE.
 SEVENZIP_VERSION := 26.00
@@ -55,7 +55,7 @@ SEVENZIP_DIR := $(BUILD)/7zip
 SEVENZIP_STAMP := $(SEVENZIP_DIR)/VERSION
 WINE_NLS := locale l_intl sortdefault c_437 c_850 c_1252 c_20127 normnfc normnfd normnfkc normnfkd normidna
 WINE_STAMP := $(WINE_DIR)/VERSION
-WIN_EXES := hola vuelve flotante falta holamundo hilos registro hijo padre ventana dibujos seguro internet udp
+WIN_EXES := hola vuelve flotante falta holamundo hilos registro hijo padre ventana dibujos seguro internet udp web
 WIN_CC   := x86_64-w64-mingw32-gcc
 WIN_EXE_FILES := $(patsubst %,$(BUILD)/win/%.exe,$(WIN_EXES))
 
@@ -200,6 +200,14 @@ $(BUILD)/sistema/comctl32.dll: $(COMCTL32_SRCS) user/sistema/comctl32_int.h user
 	x86_64-w64-mingw32-strip $@
 $(BUILD)/sistema/comctl32.dll $(BUILD)/sistema/comdlg32.dll: $(BUILD)/sistema/libgdi32mone.a
 $(BUILD)/sistema/ws2_32.dll: kernel/src/monenet.h
+# winhttp y wininet (HTTP y HTTPS) comparten httpcore.h y usan MoneSocketTls
+# de ws2_32, que no está en la biblioteca de MinGW: se hace una propia.
+$(BUILD)/sistema/libws2_32mone.a: user/sistema/ws2_32.def
+	@mkdir -p $(dir $@)
+	x86_64-w64-mingw32-dlltool -d $< -l $@
+DLL_LIBS_winhttp := $(BUILD)/sistema/libws2_32mone.a
+DLL_LIBS_wininet := $(BUILD)/sistema/libws2_32mone.a
+$(BUILD)/sistema/winhttp.dll $(BUILD)/sistema/wininet.dll: user/sistema/httpcore.h user/sistema/minic.h kernel/src/monenet.h $(BUILD)/sistema/libws2_32mone.a
 $(BUILD)/sistema/%.dll: user/sistema/%.c user/sistema/%.def
 	@mkdir -p $(dir $@)
 	$(WIN_CC) -O2 -Wall -Wextra -Ikernel/src -Iuser/sistema -shared -nostdlib -e DllMain $< user/sistema/$*.def $(DLL_LIBS_$*) -lkernel32 -o $@
@@ -217,6 +225,11 @@ $(BUILD)/win/holamundo.exe $(BUILD)/win/hilos.exe $(BUILD)/win/registro.exe $(BU
 $(BUILD)/win/internet.exe $(BUILD)/win/udp.exe: $(BUILD)/win/%.exe: user/win/%.c
 	@mkdir -p $(dir $@)
 	$(WIN_CC) -O2 -Wall $< -lws2_32 -o $@
+
+# web.exe baja páginas con WinHTTP y WinINet (HTTP y HTTPS).
+$(BUILD)/win/web.exe: user/win/web.c
+	@mkdir -p $(dir $@)
+	$(WIN_CC) -O2 -Wall $< -lwinhttp -lwininet -o $@
 
 # ventana.exe es un programa de Windows con ventana (gcc -mwindows).
 $(BUILD)/win/ventana.exe: user/win/ventana.c

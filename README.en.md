@@ -213,7 +213,13 @@ The full plan (architecture, stages, tools, license and comparison with ReactOS 
   - TLS 1.3 only: servers that only speak TLS 1.2 or older are refused with a clear message (few are left). No session resumption or 0-RTT either: less code, fewer attacks.
   - The encryption uses no tables or branches that depend on the key (so it cannot be guessed by measuring time). That makes AES slow without help from the processor, so MONE prefers ChaCha20.
   - Tests: `make prueba-cripto` builds the same kernel code on Linux with AddressSanitizer and compares it with Python's `cryptography` library (test vectors, about 150 signatures, good and bad certificate chains, 9,000 randomly altered certificates and real TLS connections). The boot test downloads over HTTPS (1 MiB too) and checks that expired certificates, certificates for another site, from an unknown authority or signed by a non-authority, and TLS 1.2 servers are refused.
-  - Next: HTTPS for Windows programs (WinHTTP or Schannel), the modern Realtek (RTL8111/8168) and Wi-Fi.
+- **Network, part 7: HTTPS for Windows programs.**
+  - MONE's own `winhttp.dll` and `wininet.dll`: what Windows programs use to download pages (installers, updates, games...). WinHTTP: `WinHttpOpen`, `WinHttpConnect`, `WinHttpOpenRequest`, `WinHttpSendRequest`, `WinHttpReceiveResponse`, `WinHttpQueryHeaders`, `WinHttpReadData`, `WinHttpCrackUrl` and more. WinINet: `InternetOpenUrl`, `InternetReadFile`, `HttpOpenRequest`, `HttpSendRequest`, `HttpQueryInfo` and more (A and W).
+  - HTTPS is done by the kernel: a program asks "make it secure" (`MNET_TLS`, in `ws2_32.dll` as `MoneSocketTls`) and the kernel encrypts with its TLS 1.3 and checks the certificate. The program cannot skip the check.
+  - Redirects (never from https to http), chunked responses and cut-off downloads (an error instead of a half file).
+  - Test program `web.exe`: downloads over HTTPS with WinHTTP and WinINet (1 MiB too), follows a redirect and checks that each bad certificate gives its Windows error (12037 expired, 12038 other site, 12045 unknown authority, 12175 the rest).
+  - For now: synchronous mode only (no `WINHTTP_FLAG_ASYNC`), no proxy, no cache or stored cookies, no FTP.
+  - Next: the modern Realtek (RTL8111/8168) and Wi-Fi.
 
 Next in the plan: more Windows programs and, at the end, MONE 0.1 on USB.
 
@@ -249,7 +255,7 @@ The `build/mone.iso` image can also be written to a USB stick to try on a real P
 | `kernel/linker.ld` | How the kernel is placed in memory |
 | `limine.conf` | Bootloader configuration |
 | `user/win/` | Windows test programs (`.exe`), built with MinGW |
-| `user/sistema/` | MONE's own DLLs (`user32`, `gdi32`, `comdlg32`, `comctl32`, `shlwapi`, `shell32`, `oleaut32`, `ws2_32`) |
+| `user/sistema/` | MONE's own DLLs (`user32`, `gdi32`, `comdlg32`, `comctl32`, `shlwapi`, `shell32`, `oleaut32`, `ws2_32`, `winhttp`, `wininet`) |
 | `scripts/wine-parches/` | Small fixes to Wine programs |
 | `fonts/` | MONE Letra, the system font (SIL OFL 1.1) |
 | `scripts/` | Dependency downloads, Wine and 7-Zip builds, and the boot test |
