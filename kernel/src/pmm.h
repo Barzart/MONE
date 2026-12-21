@@ -25,6 +25,9 @@ void pmm_init(struct limine_memmap_response *memmap, uint64_t hhdm);
 /* Devuelve la dirección física de una página libre puesta a cero, o 0 si no queda memoria. */
 uint64_t pmm_alloc_page(void);
 void pmm_free_page(uint64_t phys);
+/* count páginas seguidas, todas por debajo de limit (para tarjetas que solo
+ * entienden direcciones de 32 bits). 0 si no hay. */
+uint64_t pmm_alloc_contiguous(uint64_t count, uint64_t limit);
 
 uint64_t pmm_total_pages(void);
 uint64_t pmm_free_pages(void);

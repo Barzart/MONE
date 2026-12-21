@@ -8,7 +8,7 @@
  * (MSI) vendrán con más controladores. */
 #include "net.h"
 #include "console.h"
-#include "e1000.h"
+#include "netdrv.h"
 #include "random.h"
 #include "sched.h"
 #include "spinlock.h"
@@ -144,6 +144,11 @@ static bool ip_bad_source(struct netif *nif, ip4_t ip) {
         || first == 127                   /* Bucle local: no llega por cable. */
         || (ip != 0 && ip_is_broadcast(nif, ip))
         || (ip == nif->ip && ip != 0);    /* Alguien se hace pasar por nosotros. */
+}
+
+void netdrv_random_mac(uint8_t mac[6]) {
+    random_bytes(mac, 6);
+    mac[0] = (uint8_t)((mac[0] & 0xfc) | 0x02);
 }
 
 int net_if_count(void) {
@@ -618,6 +623,8 @@ void net_init(void) {
     random_bytes(&ip_ident, sizeof(ip_ident));
     dhcp_init();
     e1000_init();
+    virtio_net_init();
+    rtl8139_init();
     if (if_count == 0) {
         kprintf("Red: no se encontro ninguna tarjeta de red compatible\n");
         return;
@@ -689,7 +696,7 @@ int net_ping(ip4_t dst, uint16_t seq, uint32_t timeout_ms, uint8_t *ttl_out) {
 
 void net_cmd_info(void) {
     if (if_count == 0) {
-        kprintf("  No hay ninguna tarjeta de red compatible (por ahora: Intel e1000/e1000e).\n");
+        kprintf("  No hay ninguna tarjeta de red compatible (por ahora: Intel e1000/e1000e, virtio-net y Realtek RTL8139).\n");
         return;
     }
     for (int i = 0; i < if_count; i++) {

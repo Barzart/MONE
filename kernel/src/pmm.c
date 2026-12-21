@@ -109,6 +109,25 @@ uint64_t pmm_alloc_page(void) {
     return 0;
 }
 
+uint64_t pmm_alloc_contiguous(uint64_t count, uint64_t limit) {
+    uint64_t last = limit / PAGE_SIZE < bitmap_pages ? limit / PAGE_SIZE : bitmap_pages;
+    uint64_t flags = spin_lock(&pmm_lock);
+    uint64_t run = 0;
+    for (uint64_t page = 1; page < last; page++) {
+        run = bit_test(page) ? 0 : run + 1;
+        if (run == count) {
+            uint64_t first = page + 1 - count;
+            for (uint64_t i = first; i <= page; i++) bit_set(i);
+            free_count -= count;
+            spin_unlock(&pmm_lock, flags);
+            memset(phys_to_virt(first * PAGE_SIZE), 0, count * PAGE_SIZE);
+            return first * PAGE_SIZE;
+        }
+    }
+    spin_unlock(&pmm_lock, flags);
+    return 0;
+}
+
 void pmm_free_page(uint64_t phys) {
     uint64_t page = phys / PAGE_SIZE;
     uint64_t flags = spin_lock(&pmm_lock);

@@ -21,7 +21,8 @@
 #      /sistema, y las direcciones cambian en cada ejecución (ASLR); se crea
 #      el primer usuario, otro usuario normal no puede tocar lo ajeno y una
 #      contraseña equivocada no entra; una app aislada solo toca lo suyo,
-#   6c. la red (cable): la tarjeta Intel e1000 o e1000e recibe una
+#   6c. la red (cable): la tarjeta (Intel e1000 o e1000e, virtio-net o
+#      Realtek RTL8139, una distinta en cada configuración) recibe una
 #      dirección por DHCP del "enrutador" de QEMU, "ping 10.0.2.2" contesta
 #      y se descarga por HTTP (TCP) de scripts/servidor-http.py, también 1 MiB;
 #      un programa de Windows (internet.exe) descarga con Winsock y, aislado,
@@ -597,8 +598,8 @@ NTFS=build/disco-ntfs.img probar bios-mbr-ntfs build/disco-mbr.img -m 512M -nic 
 # configuraciones prueban un procesador sin ellas.
 CPU_SEGURO="qemu64,+smep,+smap,+umip,+rdrand"
 probar uefi-gpt build/disco-gpt.img -m 512M -bios "$OVMF" -cpu "$CPU_SEGURO" -nic "user,model=e1000e,$WEB"
-probar uefi-nvme-gpt nvme:build/disco-gpt.img -m 512M -bios "$OVMF" -nic none
-probar bios-4cpu-4g-gpt build/disco-gpt.img -m 4G -smp 4 -cpu "$CPU_SEGURO" -nic "user,model=e1000e,$WEB"
+probar uefi-nvme-gpt nvme:build/disco-gpt.img -m 512M -bios "$OVMF" -nic "user,model=rtl8139,$WEB"
+probar bios-4cpu-4g-gpt build/disco-gpt.img -m 4G -smp 4 -cpu "$CPU_SEGURO" -nic "user,model=virtio-net-pci,$WEB"
 RED_HOSTIL=1 probar bios-sin-disco - -m 512M -nic none
 
 exit "$fallos"

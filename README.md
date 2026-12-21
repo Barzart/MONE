@@ -192,7 +192,14 @@ El plan completo (arquitectura, etapas, herramientas, licencia y comparación co
   - Programa de prueba `internet.exe`: descarga una página con Winsock como lo haría cualquier programa de Windows. La prueba automática lo corre normal (descarga) y aislado (Windows le dice "sin permiso", error 10013).
   - Siguiente: más tarjetas (virtio-net, Realtek), UDP, cortafuegos, TLS para `https://` y wifi.
 
-Siguiente según el plan: más tarjetas de red, más programas de Windows y, al final, MONE 0.1 en USB.
+- **Red, parte 4: más tarjetas de red.**
+  - **virtio-net** (especificación 1.x): la tarjeta de QEMU/KVM, Proxmox y muchas nubes. MONE lee sus estructuras de configuración desde las capacidades PCI y usa dos colas (recibir y mandar).
+  - **Realtek RTL8139** (y las D-Link y Accton con el mismo chip): muy común en PC de los años 2000, buena para el "modo PC vieja". Su memoria se pide por debajo de 4 GiB, porque la tarjeta no entiende direcciones más altas.
+  - Lo que manda cada tarjeta se mide antes de copiarlo; si el anillo de la RTL8139 parece roto, se reinicia.
+  - La prueba automática ahora usa una tarjeta distinta en cada configuración: e1000, e1000e, virtio-net y RTL8139, todas con DHCP, ping, descargas y Winsock.
+  - Siguiente: la Realtek moderna (RTL8111/8168, la más común en PC actuales), cortafuegos, UDP para los programas, TLS para `https://` y wifi.
+
+Siguiente según el plan: más programas de Windows y, al final, MONE 0.1 en USB.
 
 ## Compilar y probar
 
