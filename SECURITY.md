@@ -30,6 +30,13 @@ hace público y, si quieres, aparece tu nombre como quien lo encontró.
   carpeta del usuario.
 - Las apps aisladas no tienen red; cada programa solo usa sus propios
   sockets.
+- Cortafuegos por programa (`cortafuegos bloquear <programa>`, solo
+  administradores): las reglas viven en `/configuracion`, que ningún programa
+  puede tocar; los hijos de un programa bloqueado también quedan sin red, y
+  bloquear corta enseguida sus conexiones abiertas.
+- UDP para los programas: puerto al azar, sin difusión, sin puertos fijos
+  (no hay servidores), cola de tamaño fijo por socket y, con `connect`, solo
+  se acepta lo que manda esa dirección.
 - Red: cada paquete que llega se mide y se revisa antes de usarlo; se
   descartan fragmentos IP, paquetes falsificados y ecos a la difusión; las
   respuestas de ping tienen un límite por segundo; la tabla ARP no acepta
@@ -71,6 +78,13 @@ becomes public and, if you want, you are credited as the finder.
   and the user's folder.
 - Isolated apps have no network; each program can only use its own
   sockets.
+- Per-program firewall (`cortafuegos bloquear <program>`, administrators
+  only): the rules live in `/configuracion`, which no program can touch;
+  children of a blocked program also have no network, and blocking cuts its
+  open connections right away.
+- UDP for programs: random port, no broadcast, no fixed ports (no servers),
+  a fixed-size queue per socket and, after `connect`, only what that address
+  sends is accepted.
 - Network: every incoming packet is measured and checked before it is used;
   IP fragments, forged packets and echoes to the broadcast address are
   dropped; ping replies are rate-limited; the ARP table does not accept

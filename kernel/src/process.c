@@ -5,6 +5,7 @@
 #include "console.h"
 #include "cpu.h"
 #include "elf.h"
+#include "firewall.h"
 #include "gdt.h"
 #include "heap.h"
 #include "pmm.h"
@@ -70,6 +71,7 @@ struct process *process_create(const char *name) {
     p->user = *users_current();
     struct process *parent = process_current();
     const char *iso = thread_current()->spawn_isolate_dir;
+    p->net_blocked = firewall_inherits_block(parent);
     if (parent != NULL && parent->isolated) {
         p->isolated = true;
         for (size_t i = 0; i < sizeof(p->app_dir); i++) p->app_dir[i] = parent->app_dir[i];

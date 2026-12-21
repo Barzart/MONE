@@ -55,7 +55,7 @@ SEVENZIP_DIR := $(BUILD)/7zip
 SEVENZIP_STAMP := $(SEVENZIP_DIR)/VERSION
 WINE_NLS := locale l_intl sortdefault c_437 c_850 c_1252 c_20127 normnfc normnfd normnfkc normnfkd normidna
 WINE_STAMP := $(WINE_DIR)/VERSION
-WIN_EXES := hola vuelve flotante falta holamundo hilos registro hijo padre ventana dibujos seguro internet
+WIN_EXES := hola vuelve flotante falta holamundo hilos registro hijo padre ventana dibujos seguro internet udp
 WIN_CC   := x86_64-w64-mingw32-gcc
 WIN_EXE_FILES := $(patsubst %,$(BUILD)/win/%.exe,$(WIN_EXES))
 
@@ -209,8 +209,8 @@ $(BUILD)/win/holamundo.exe $(BUILD)/win/hilos.exe $(BUILD)/win/registro.exe $(BU
 	@mkdir -p $(dir $@)
 	$(WIN_CC) -O2 -Wall $< -o $@
 
-# internet.exe usa la red con Winsock (ws2_32.dll).
-$(BUILD)/win/internet.exe: user/win/internet.c
+# internet.exe y udp.exe usan la red con Winsock (ws2_32.dll).
+$(BUILD)/win/internet.exe $(BUILD)/win/udp.exe: $(BUILD)/win/%.exe: user/win/%.c
 	@mkdir -p $(dir $@)
 	$(WIN_CC) -O2 -Wall $< -lws2_32 -o $@
 

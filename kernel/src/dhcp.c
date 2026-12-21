@@ -191,8 +191,9 @@ static bool parse_options(const uint8_t *p, size_t len, struct offer *o) {
     return o->type != 0;
 }
 
-static void on_reply(struct netif *nif, ip4_t src, uint16_t src_port, ip4_t dst,
+static void on_reply(struct netif *nif, ip4_t src, uint16_t src_port, ip4_t dst, uint16_t dst_port,
                      const uint8_t *p, size_t len) {
+    (void)dst_port;
     (void)src;
     (void)dst;
     if (src_port != PORT_SERVER || len < FIXED || p[0] != 2 || p[1] != 1 || p[2] != 6

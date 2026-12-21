@@ -93,7 +93,7 @@ int net_ping(ip4_t dst, uint16_t seq, uint32_t timeout_ms, uint8_t *ttl_out);
 /* UDP para el kernel. El manejador se llama desde el hilo de la red con el
  * candado de la red tomado: debe ser corto y puede llamar a net_udp_send_locked. */
 typedef void (*udp_handler)(struct netif *nif, ip4_t src, uint16_t src_port,
-                            ip4_t dst, const uint8_t *data, size_t len);
+                            ip4_t dst, uint16_t dst_port, const uint8_t *data, size_t len);
 bool net_udp_listen(uint16_t port, udp_handler handler);
 bool net_udp_send_locked(struct netif *nif, ip4_t dst, uint16_t src_port, uint16_t dst_port,
                          const void *data, size_t len);
