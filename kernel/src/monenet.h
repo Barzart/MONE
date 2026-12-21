@@ -4,7 +4,8 @@
  * de Wine (syscall 0x7f00) con el código en rdx y un struct mnet_req * en
  * r8. Lo usan los dos lados: solo tipos de tamaño fijo.
  *
- * TCP de salida (connect, send, recv), UDP (sendto, recvfrom) y DNS. */
+ * TCP de salida (connect, send, recv), UDP (sendto, recvfrom), DNS y TLS
+ * (HTTPS): el kernel cifra una conexión TCP y revisa el certificado. */
 #ifndef MONE_MONENET_H
 #define MONE_MONENET_H
 
@@ -21,8 +22,11 @@
 #define MNET_INFO     0x4e08 /* id -> local_ip, local_port, ip, port */
 #define MNET_SENDTO   0x4e09 /* UDP: id, ip, port, buf, len, flags -> bytes */
 #define MNET_RECVFROM 0x4e0a /* UDP: id, buf, len, timeout_ms, flags -> bytes; ip, port y len (tamaño real) */
+#define MNET_TLS      0x4e0b /* TCP ya conectado: id, buf = nombre del servidor, len -> 0.
+                              * Desde ahí send y recv van cifrados (TLS 1.3). Si el
+                              * certificado no sirve: MNET_ECERT y flags = MNET_CERT_*. */
 #define MNET_FIRST    MNET_SOCKET
-#define MNET_LAST     MNET_RECVFROM
+#define MNET_LAST     MNET_TLS
 
 #define MNET_UDP_MAX     1472 /* Datos por datagrama (sin fragmentar). */
 
@@ -56,6 +60,19 @@
 #define MNET_EINTR      (-28)
 #define MNET_EFAULT     (-29)
 #define MNET_EMSGSIZE   (-30) /* Datagrama demasiado grande (o cortado al recibir). */
+#define MNET_ETLS       (-31) /* La conexión segura falló (el servidor no habla bien TLS). */
+#define MNET_ECERT      (-32) /* El certificado del servidor no sirve (flags dice por qué). */
+#define MNET_ETLSOLD    (-33) /* El servidor no habla TLS 1.3. */
+
+/* Por qué no sirve el certificado (MNET_ECERT). */
+#define MNET_CERT_BAD        1 /* Mal formado. */
+#define MNET_CERT_EXPIRED    2
+#define MNET_CERT_NOTYET     3 /* Todavía no vale (o el reloj está mal). */
+#define MNET_CERT_NAME       4 /* Es de otro sitio. */
+#define MNET_CERT_UNTRUSTED  5 /* No lo firmó una autoridad de confianza. */
+#define MNET_CERT_WEAK       6 /* Firma insegura o desconocida. */
+#define MNET_CERT_CONSTRAINT 7 /* Firmado por quien no tenía permiso. */
+#define MNET_CERT_NOROOTS    8 /* MONE no tiene la lista de autoridades. */
 
 struct mnet_req {
     uint32_t id;

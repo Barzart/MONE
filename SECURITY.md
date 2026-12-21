@@ -44,6 +44,13 @@ hace público y, si quieres, aparece tu nombre como quien lo encontró.
   certificados alterados al azar. Los discos de prueba traen además
   `/sistema/certificados/pruebas.der` (autoridades de prueba): un MONE de
   verdad no debe traerlo.
+- HTTPS para los programas de Windows (`winhttp.dll`, `wininet.dll`): el
+  cifrado y la revisión del certificado los hace el kernel (`MNET_TLS`), no
+  el programa, así que un programa no puede apagar la revisión: las opciones
+  para "ignorar errores del certificado" se niegan. Redirecciones nunca de
+  https a http; las respuestas del servidor se revisan (cabeceras de hasta
+  16 KB, un solo Content-Length, trozos válidos) y una descarga cortada es un
+  error, no un archivo a medias.
 - UDP para los programas: puerto al azar, sin difusión, sin puertos fijos
   (no hay servidores), cola de tamaño fijo por socket y, con `connect`, solo
   se acepta lo que manda esa dirección.
@@ -101,6 +108,13 @@ becomes public and, if you want, you are credited as the finder.
   tests it with AddressSanitizer and randomly altered certificates. Test
   disks also carry `/sistema/certificados/pruebas.der` (test authorities): a
   real MONE must not ship it.
+- HTTPS for Windows programs (`winhttp.dll`, `wininet.dll`): encryption and
+  the certificate check are done by the kernel (`MNET_TLS`), not by the
+  program, so a program cannot turn the check off: options to "ignore
+  certificate errors" are refused. Redirects never go from https to http;
+  server responses are checked (headers up to 16 KB, a single
+  Content-Length, valid chunks) and a cut-off download is an error, not a
+  half file.
 - UDP for programs: random port, no broadcast, no fixed ports (no servers),
   a fixed-size queue per socket and, after `connect`, only what that address
   sends is accepted.

@@ -6,6 +6,8 @@
  * seguras. La lista se lee una vez, la primera vez que hace falta. */
 #include "certstore.h"
 #include "heap.h"
+#include "net.h"
+#include "tls.h"
 #include "rtc.h"
 #include "sched.h"
 #include "spinlock.h"
@@ -96,4 +98,63 @@ uint64_t certs_now(void) {
     if (!rtc_read(&t)) return 0;
     return (uint64_t)t.year * 10000000000ull + (uint64_t)t.month * 100000000ull + (uint64_t)t.day * 1000000ull
          + (uint64_t)t.hour * 10000ull + (uint64_t)t.minute * 100ull + t.second;
+}
+
+/* ---- TLS sobre TCP ---- */
+
+struct tcp_io {
+    struct tcp_conn *c;
+    void (*lock)(void *);
+    void (*unlock)(void *);
+    void *lock_ctx;
+};
+
+static int64_t io_read(void *ctx, void *buf, size_t len, uint32_t timeout_ms) {
+    struct tcp_io *io = ctx;
+    int64_t n = tcp_read(io->c, buf, len, timeout_ms);
+    if (n == NET_ETIMEOUT) return TLS_ETIMEOUT;
+    return n < 0 ? TLS_EIO : n;
+}
+
+static int64_t io_write(void *ctx, const void *buf, size_t len) {
+    struct tcp_io *io = ctx;
+    return tcp_write(io->c, buf, len);
+}
+
+static void io_lock(void *ctx) {
+    struct tcp_io *io = ctx;
+    if (io->lock != NULL) io->lock(io->lock_ctx);
+}
+
+static void io_unlock(void *ctx) {
+    struct tcp_io *io = ctx;
+    if (io->unlock != NULL) io->unlock(io->lock_ctx);
+}
+
+/* El contexto vive mientras viva la conexión TLS: va pegado a ella en el heap. */
+struct tls *tls_over_tcp(struct tcp_conn *c, const char *host, void (*lock)(void *), void (*unlock)(void *),
+                         void *lock_ctx, int *err, int *cert_err) {
+    struct tcp_io *ctx = kzalloc(sizeof(*ctx));
+    if (ctx == NULL) {
+        *err = TLS_ENOMEM;
+        *cert_err = 0;
+        return NULL;
+    }
+    ctx->c = c;
+    ctx->lock = lock;
+    ctx->unlock = unlock;
+    ctx->lock_ctx = lock_ctx;
+    const struct x509_cert *roots;
+    int n = certs_roots(&roots);
+    struct tls_io io = { ctx, io_read, io_write, io_lock, io_unlock };
+    struct tls *t = tls_connect(&io, host, certs_now(), roots, n, err, cert_err);
+    if (t == NULL) kfree(ctx);
+    return t;
+}
+
+void tls_over_tcp_close(struct tls *t) {
+    if (t == NULL) return;
+    void *ctx = tls_io_ctx(t);
+    tls_close(t);
+    kfree(ctx);
 }

@@ -16,6 +16,10 @@ struct tls_io {
     int64_t (*read)(void *ctx, void *buf, size_t len, uint32_t timeout_ms);
     /* Manda todo; <0 si falla. */
     int64_t (*write)(void *ctx, const void *buf, size_t len);
+    /* Opcional: si dos hilos pueden escribir a la vez, un candado para
+     * que los registros salgan enteros y en orden. */
+    void (*lock)(void *ctx);
+    void (*unlock)(void *ctx);
 };
 
 enum tls_err {
@@ -44,6 +48,12 @@ int64_t tls_read(struct tls *t, void *buf, size_t len, uint32_t timeout_ms);
 int64_t tls_write(struct tls *t, const void *buf, size_t len);
 /* Manda el aviso de cierre y libera (no cierra la conexión de abajo). */
 void tls_close(struct tls *t);
+
+/* El ctx que se pasó en tls_io. */
+void *tls_io_ctx(const struct tls *t);
+
+/* ¿Hay datos descifrados esperando (o el cierre)? */
+bool tls_pending(const struct tls *t);
 
 /* Para mostrar: "TLS 1.3, ChaCha20-Poly1305" */
 const char *tls_cipher_name(const struct tls *t);

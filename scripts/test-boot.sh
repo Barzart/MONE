@@ -28,7 +28,8 @@
 #      un programa de Windows (internet.exe) descarga con Winsock y, aislado,
 #      no tiene red; HTTPS (TLS 1.3) contra scripts/servidor-https.py, que
 #      también prueba certificados malos y un servidor TLS 1.2; udp.exe usa
-#      UDP contra un eco (scripts/eco-udp.py), y
+#      UDP contra un eco (scripts/eco-udp.py); web.exe baja por HTTP y HTTPS
+#      con WinHTTP y WinINet (y los certificados malos se rechazan), y
 #      un programa bloqueado con "cortafuegos" no tiene red hasta permitirlo;
 #      con RED_HOSTIL, un enrutador falso (scripts/red-hostil.py) le manda
 #      paquetes rotos y engañosos y MONE debe aguantarlos,
@@ -272,6 +273,14 @@ probar() {
             teclear "$sock" "esperar udp.exe"
             esperar "$log" "UDP: todo correcto" || resultado="FALLO (Winsock: UDP no funciono)"
             esperar "$log" "(udp) termino con codigo 0" || resultado="FALLO (udp.exe no termino bien)"
+        fi
+        if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
+            # WinHTTP y WinINet: HTTPS (el kernel cifra y revisa el certificado),
+            # redirecciones, trozos, descargas cortadas y certificados malos.
+            teclear "$sock" "esperar web.exe"
+            esperar "$log" "WinHTTP: todo correcto" || resultado="FALLO (WinHTTP: $(grep -a "Web: FALLO" "$log" | tail -1))"
+            esperar "$log" "Web: todo correcto" || resultado="FALLO (WinINet: $(grep -a "Web: FALLO" "$log" | tail -1))"
+            esperar "$log" "(web) termino con codigo 0" || resultado="FALLO (web.exe no termino bien)"
         fi
         if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
             # Cortafuegos: un programa bloqueado (y sus hijos) no tiene red.

@@ -41,3 +41,4 @@ EXPORTS
     setsockopt
     shutdown
     socket
+    MoneSocketTls

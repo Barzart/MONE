@@ -6,7 +6,9 @@
  *
  * Por ahora: TCP de salida (connect, send, recv, select, shutdown), UDP
  * (sendto, recvfrom; cada socket recibe en un puerto al azar) y nombres
- * (getaddrinfo, gethostbyname). Sin IPv6 y sin servidores (bind a un
+ * (getaddrinfo, gethostbyname). Además, MoneSocketTls (propia de MONE)
+ * pide al kernel que cifre un socket TCP con TLS 1.3: así lo usan
+ * winhttp.dll y wininet.dll para HTTPS. Sin IPv6 y sin servidores (bind a un
  * puerto fijo, listen y accept): MONE todavía no deja que los programas
  * escuchen conexiones de fuera. */
 #define WINSOCK_API_LINKAGE
@@ -740,4 +742,32 @@ int WSAAPI recvfrom(SOCKET s, char *buf, int len, int flags, struct sockaddr *fr
     }
     if (n < 0) return fail(map_error(n));
     return n;
+}
+
+/* ---- HTTPS (propia de MONE) ---- */
+
+/* Cifra un socket TCP ya conectado con TLS 1.3 y revisa que el certificado
+ * sea de "host" y lo firme una autoridad de confianza. Desde ahí send y recv
+ * van cifrados. Devuelve 0, o el error MNET_* (y *cert_why = MNET_CERT_* si
+ * el certificado no sirve). No hay forma de saltarse la revisión. */
+int WSAAPI MoneSocketTls(SOCKET s, const char *host, DWORD *cert_why) {
+    if (cert_why != NULL) *cert_why = 0;
+    uint32_t id = sock_id(s);
+    if (id == 0 || socks[id].udp) {
+        SetLastError(WSAENOTSOCK);
+        return MNET_EBADF;
+    }
+    if (host == NULL) {
+        SetLastError(WSAEFAULT);
+        return MNET_EFAULT;
+    }
+    struct mnet_req r;
+    zero(&r, sizeof(r));
+    r.id = id;
+    r.buf = (uint64_t)(uintptr_t)host;
+    r.len = (uint32_t)strlen(host);
+    int32_t e = mone_net(MNET_TLS, &r);
+    if (e == MNET_ECERT && cert_why != NULL) *cert_why = r.flags;
+    if (e < 0) SetLastError(e == MNET_ECERT || e == MNET_ETLS || e == MNET_ETLSOLD ? WSAECONNABORTED : (DWORD)map_error(e));
+    return e < 0 ? e : 0;
 }
