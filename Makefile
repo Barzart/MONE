@@ -59,6 +59,7 @@ WIN_EXES := hola vuelve flotante falta holamundo hilos registro hijo padre venta
 WIN_CC   := x86_64-w64-mingw32-gcc
 WIN_EXE_FILES := $(patsubst %,$(BUILD)/win/%.exe,$(WIN_EXES))
 
+CERTS_DIR := $(BUILD)/certificados
 DISK_FILES := docs/leeme-disco.txt=/leeme.txt \
     $(foreach p,$(USER_PROGS) $(DISK_ONLY_PROGS),$(BUILD)/user/$(p).elf=/programas/$(p).elf) \
     $(foreach d,$(WINE_DLLS),$(WINE_DIR)/$(d).dll=/sistema/$(d).dll) \
@@ -70,8 +71,11 @@ DISK_FILES := docs/leeme-disco.txt=/leeme.txt \
     $(SEVENZIP_DIR)/fm/Lang/es.txt=/programas/7-Zip/Lang/es.txt $(SEVENZIP_DIR)/7za-licencia.txt=/programas/7-Zip/License.txt \
     $(foreach e,$(WIN_EXES),$(BUILD)/win/$(e).exe=/programas/$(e).exe) \
     fonts/OFL.txt=/sistema/letra-licencia.txt \
-    docs/plan.md="/documentos/plan de MONE.md" $(BUILD)/ejemplo.7z=/documentos/ejemplo.7z
+    docs/plan.md="/documentos/plan de MONE.md" $(BUILD)/ejemplo.7z=/documentos/ejemplo.7z \
+    $(CERTS_DIR)/mozilla.der=/sistema/certificados/mozilla.der \
+    $(CERTS_DIR)/prueba/pruebas.der=/sistema/certificados/pruebas.der
 DISK_DEPS := docs/leeme-disco.txt docs/plan.md fonts/OFL.txt scripts/make-disk.py $(BUILD)/ejemplo.7z \
+    $(CERTS_DIR)/mozilla.der $(CERTS_DIR)/prueba/pruebas.der \
     $(patsubst %,$(BUILD)/user/%.elf,$(USER_PROGS) $(DISK_ONLY_PROGS)) \
     $(WINE_STAMP) $(WIN_EXE_FILES) $(MONE_DLL_FILES) $(SEVENZIP_STAMP)
 USER_CFLAGS := \
@@ -92,7 +96,7 @@ OBJS := $(patsubst %.c,$(BUILD)/obj/%.o,$(SRCS)) $(patsubst %.S,$(BUILD)/obj/%.o
         $(BUILD)/obj/programs-data.o $(BUILD)/obj/gen/font.o $(BUILD)/obj/gen/letra-kernel.o
 
 .SECONDARY:
-.PHONY: all deps disks wine 7zip run-bios run-uefi test clean
+.PHONY: all deps disks wine 7zip run-bios run-uefi test prueba-cripto clean
 
 all: $(ISO)
 
@@ -267,6 +271,18 @@ $(ISO): $(KERNEL) limine.conf
 	    --protective-msdos-label $(BUILD)/iso_root -o $@ 2>/dev/null
 	$(LIMINE)/limine bios-install $@ 2>/dev/null
 
+# HTTPS: las autoridades de confianza (la lista de Mozilla que trae el
+# paquete ca-certificates) y, solo para los discos de prueba, autoridades y
+# certificados de prueba (scripts/hacer-certificados.py; los usa
+# scripts/servidor-https.py en make test).
+CA_BUNDLE ?= /etc/ssl/certs/ca-certificates.crt
+$(CERTS_DIR)/mozilla.der: scripts/hacer-raices.py
+	@mkdir -p $(dir $@)
+	python3 scripts/hacer-raices.py $(CA_BUNDLE) $@
+
+$(CERTS_DIR)/prueba/pruebas.der: scripts/hacer-certificados.py
+	python3 scripts/hacer-certificados.py $(dir $@)
+
 # Discos de prueba: uno con tabla MBR y otro con GPT, ambos con FAT32.
 disks: $(BUILD)/disco-mbr.img $(BUILD)/disco-gpt.img $(BUILD)/disco-ntfs.img
 
@@ -283,6 +299,11 @@ run-bios: $(ISO) $(BUILD)/disco-mbr.img
 
 run-uefi: $(ISO) $(BUILD)/disco-gpt.img
 	$(QEMU) -M q35 -m 512M -boot d -bios $(OVMF) -cdrom $(ISO) $(call DISK_ARGS,$(BUILD)/disco-gpt.img) -serial stdio
+
+# El cifrado del kernel (TLS, certificados, firmas) probado en Linux con
+# AddressSanitizer y comparado con la biblioteca cryptography de Python.
+prueba-cripto:
+	python3 pruebas/cripto/prueba.py $(BUILD)/prueba-cripto
 
 test: $(ISO) disks
 	./scripts/test-boot.sh $(ISO) $(OVMF)

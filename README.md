@@ -206,6 +206,14 @@ El plan completo (arquitectura, etapas, herramientas, licencia y comparación co
   - Las reglas se guardan en `/configuracion/cortafuegos.txt`, que solo el sistema puede leer o cambiar: ningún programa puede desbloquearse solo.
   - Programa de prueba `udp.exe`: habla por UDP con un eco (`scripts/eco-udp.py`) y comprueba que un datagrama de otro puerto no entra en un socket conectado. La prueba automática también bloquea `internet.exe` con el cortafuegos (Windows le dice "sin permiso") y lo vuelve a permitir.
   - Siguiente: TLS para `https://`, la Realtek moderna (RTL8111/8168) y wifi.
+- **Red, parte 6: HTTPS (conexiones seguras).**
+  - `descargar https://...` funciona: MONE habla **TLS 1.3**, el cifrado de las páginas seguras, escrito desde cero en el kernel: acuerdo de claves X25519, cifrado ChaCha20-Poly1305 o AES-128-GCM, y firmas RSA (2048 a 4096 bits) y ECDSA (P-256 y P-384).
+  - **El certificado del servidor siempre se revisa**: que lo haya firmado una autoridad de confianza, que esté vigente, que sea del sitio que pediste, y que cada autoridad intermedia de verdad tenga permiso de firmar. Si algo no cuadra, no se descarga nada y MONE explica por qué en español ("el certificado es de otro sitio", "está vencido"...).
+  - Las autoridades de confianza son la lista de Mozilla (la misma que usan Firefox y Linux), en `/sistema/certificados`, que nadie puede cambiar mientras MONE funciona.
+  - Solo TLS 1.3: los servidores que solo hablan TLS 1.2 o anterior se rechazan con un aviso claro (hoy son pocos). Tampoco hay reanudación de sesión ni 0-RTT: menos código, menos ataques.
+  - El cifrado se hace sin tablas ni ramas que dependan de la clave (para que no se pueda adivinar midiendo tiempos). Por eso AES es lento sin ayuda del procesador, y MONE prefiere ChaCha20.
+  - Pruebas: `make prueba-cripto` compila el mismo código del kernel en Linux con AddressSanitizer y lo compara con la biblioteca `cryptography` de Python (vectores, unas 150 firmas, cadenas de certificados buenas y malas, 9000 certificados alterados al azar y conexiones TLS reales). La prueba de arranque descarga por HTTPS (también 1 MiB) y comprueba que se rechazan certificados vencidos, de otro sitio, de una autoridad desconocida, firmados por quien no es autoridad y servidores TLS 1.2.
+  - Siguiente: HTTPS para los programas de Windows (WinHTTP o Schannel), la Realtek moderna (RTL8111/8168) y wifi.
 
 Siguiente según el plan: más programas de Windows y, al final, MONE 0.1 en USB.
 

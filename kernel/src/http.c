@@ -1,14 +1,20 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Descargas por HTTP (sin cifrar) para la consola:
+/* Descargas por HTTP y HTTPS para la consola:
  *   descargar http://ejemplo.com/archivo.txt [ruta en el disco]
- * Sin ruta, muestra el comienzo de lo descargado. HTTPS necesita TLS
- * (cifrado), que llega en una parte posterior.
+ *   descargar https://ejemplo.com/archivo.txt [ruta en el disco]
+ * Sin ruta, muestra el comienzo de lo descargado. HTTPS va cifrado con TLS
+ * 1.3 (tls.c) y el certificado del servidor se revisa contra las
+ * autoridades de /sistema/certificados; si algo no cuadra, no se descarga.
+ * Si una conexión segura se corta sin el aviso de cierre de TLS, solo se
+ * acepta lo recibido si llegó entero (según Content-Length).
  *
  * La dirección se revisa antes de usarla: solo letras, números y signos
  * comunes, sin espacios ni saltos de línea (así nadie mete cabeceras
  * falsas en la petición). La respuesta se lee con límites de tamaño. */
 #include "net.h"
+#include "certstore.h"
 #include "console.h"
+#include "tls.h"
 #include "heap.h"
 #include "vfs.h"
 
@@ -30,12 +36,20 @@ static bool prefix_nocase(const char *s, const char *p) {
 struct url {
     char host[254];
     uint16_t port;
+    bool secure;
     char path[512];
 };
 
 static bool parse_url(const char *s, struct url *u) {
-    if (!prefix_nocase(s, "http://")) return false;
-    s += 7;
+    if (prefix_nocase(s, "http://")) {
+        s += 7;
+        u->secure = false;
+    } else if (prefix_nocase(s, "https://")) {
+        s += 8;
+        u->secure = true;
+    } else {
+        return false;
+    }
     size_t n = 0;
     while (*s && *s != '/' && *s != ':') {
         char c = *s++;
@@ -47,7 +61,7 @@ static bool parse_url(const char *s, struct url *u) {
     }
     u->host[n] = '\0';
     if (n == 0) return false;
-    u->port = 80;
+    u->port = u->secure ? 443 : 80;
     if (*s == ':') {
         s++;
         uint32_t p = 0;
@@ -95,6 +109,34 @@ static bool header_value(const char *head, const char *name, char *out, size_t s
     return false;
 }
 
+/* La conexión: TCP sola, o TLS encima de TCP. */
+struct conn {
+    struct tcp_conn *tcp;
+    struct tls *tls;
+};
+
+static int64_t io_read(void *ctx, void *buf, size_t len, uint32_t timeout_ms) {
+    int64_t n = tcp_read(ctx, buf, len, timeout_ms);
+    if (n == NET_ETIMEOUT) return TLS_ETIMEOUT;
+    return n < 0 ? TLS_EIO : n;
+}
+
+static int64_t io_write(void *ctx, const void *buf, size_t len) {
+    return tcp_write(ctx, buf, len);
+}
+
+static int64_t conn_read(struct conn *c, void *buf, size_t len) {
+    return c->tls != NULL ? tls_read(c->tls, buf, len, READ_MS) : tcp_read(c->tcp, buf, len, READ_MS);
+}
+
+static int64_t conn_write(struct conn *c, const void *buf, size_t len) {
+    return c->tls != NULL ? tls_write(c->tls, buf, len) : tcp_write(c->tcp, buf, len);
+}
+
+static const char *conn_error(struct conn *c, int64_t err) {
+    return c->tls != NULL ? tls_error_text((int)err, 0) : net_resolve_error((int)err);
+}
+
 static bool looks_binary(const uint8_t *data, size_t len) {
     size_t odd = 0;
     for (size_t i = 0; i < len && i < 512; i++) {
@@ -127,16 +169,12 @@ void net_cmd_download(char *args) {
     }
 
     if (*url_text == '\0') {
-        kprintf("Uso: descargar http://servidor/ruta [archivo]\n");
-        return;
-    }
-    if (prefix_nocase(url_text, "https://")) {
-        kprintf("Todavia no se puede usar https:// (falta el cifrado TLS, viene pronto). Prueba con http://.\n");
+        kprintf("Uso: descargar http[s]://servidor/ruta [archivo]\n");
         return;
     }
     static struct url u;
     if (!parse_url(url_text, &u)) {
-        kprintf("Direccion no valida: %s (ejemplo: http://ejemplo.com/archivo.txt)\n", url_text);
+        kprintf("Direccion no valida: %s (ejemplo: https://ejemplo.com/archivo.txt)\n", url_text);
         return;
     }
     ip4_t ip;
@@ -148,10 +186,26 @@ void net_cmd_download(char *args) {
     char a[16];
     net_format_ip(ip, a);
     kprintf("Conectando con %s (%s), puerto %u...\n", u.host, a, u.port);
-    struct tcp_conn *c = tcp_connect(ip, u.port, 10000, &err);
-    if (c == NULL) {
+    struct conn cn = { NULL, NULL };
+    struct conn *c = &cn;
+    cn.tcp = tcp_connect(ip, u.port, 10000, &err);
+    if (cn.tcp == NULL) {
         kprintf("No se pudo conectar: %s\n", net_resolve_error(err));
         return;
+    }
+    if (u.secure) {
+        const struct x509_cert *roots;
+        int root_count = certs_roots(&roots);
+        struct tls_io io = { cn.tcp, io_read, io_write };
+        int cert_err;
+        cn.tls = tls_connect(&io, u.host, certs_now(), roots, root_count, &err, &cert_err);
+        if (cn.tls == NULL) {
+            kprintf("Conexion segura rechazada: %s.\n", tls_error_text(err, cert_err));
+            if (err == TLS_ECERT) kprintf("No se descargo nada: el sitio podria no ser quien dice ser.\n");
+            tcp_close(cn.tcp);
+            return;
+        }
+        kprintf("Conexion segura: %s (certificado de %s revisado)\n", tls_cipher_name(cn.tls), u.host);
     }
     static char req[1024];
     size_t r = 0;
@@ -160,11 +214,10 @@ void net_cmd_download(char *args) {
     r = append(req, r, sizeof(req), " HTTP/1.0\r\nHost: ");
     r = append(req, r, sizeof(req), u.host);
     r = append(req, r, sizeof(req), "\r\nUser-Agent: MONE/0.1\r\nAccept: */*\r\nConnection: close\r\n\r\n");
-    int64_t w = tcp_write(c, req, r);
+    int64_t w = conn_write(c, req, r);
     if (w < 0) {
-        kprintf("No se pudo mandar la peticion: %s\n", net_resolve_error((int)w));
-        tcp_close(c);
-        return;
+        kprintf("No se pudo mandar la peticion: %s\n", conn_error(c, w));
+        goto out_conn;
     }
 
     /* Cabeceras: hasta la línea vacía. */
@@ -173,13 +226,12 @@ void net_cmd_download(char *args) {
     if (head == NULL || buf == NULL) {
         kfree(head);
         kfree(buf);
-        tcp_close(c);
         kprintf("No hay memoria.\n");
-        return;
+        goto out_conn;
     }
     size_t hlen = 0, body_start = 0;
     while (body_start == 0) {
-        int64_t n = tcp_read(c, head + hlen, HEAD_MAX - hlen, READ_MS);
+        int64_t n = conn_read(c, head + hlen, HEAD_MAX - hlen);
         if (n <= 0) break;
         hlen += (size_t)n;
         head[hlen] = '\0';
@@ -213,6 +265,16 @@ void net_cmd_download(char *args) {
     if (status != 200) {
         kprintf("El servidor contesto %d: no se descarga nada.\n", status);
         goto out;
+    }
+    /* Largo anunciado (para saber si una conexión segura cortada llegó entera). */
+    int64_t expected = -1;
+    char clen[24];
+    if (header_value(head, "content-length:", clen, sizeof(clen))) {
+        expected = 0;
+        for (char *p = clen; *p; p++) {
+            if (*p < '0' || *p > '9' || expected > (int64_t)BODY_MAX) { expected = -1; break; }
+            expected = expected * 10 + (*p - '0');
+        }
     }
 
     struct vfs_file *out_file = NULL;
@@ -252,10 +314,11 @@ void net_cmd_download(char *args) {
             }
             total += pending;
         }
-        int64_t n = tcp_read(c, buf, 65536, READ_MS);
+        int64_t n = conn_read(c, buf, 65536);
         if (n == 0) break;
+        if (n == TLS_ETRUNC && expected >= 0 && total == (uint64_t)expected) break;   /* Llegó todo. */
         if (n < 0) {
-            kprintf("\nLa descarga se corto: %s\n", net_resolve_error((int)n));
+            kprintf("\nLa descarga se corto: %s\n", conn_error(c, n));
             ok = false;
             break;
         }
@@ -268,8 +331,13 @@ void net_cmd_download(char *args) {
         kprintf("\n(%lu bytes en total%s)\n", total,
                 total > SHOW_MAX ? "; para guardarlo: descargar <url> <archivo>" : "");
     }
+    if (ok && expected >= 0 && total != (uint64_t)expected) {
+        kprintf("Aviso: llegaron %lu bytes y el servidor anuncio %ld.\n", total, (long)expected);
+    }
 out:
     kfree(head);
     kfree(buf);
-    tcp_close(c);
+out_conn:
+    if (cn.tls != NULL) tls_close(cn.tls);
+    tcp_close(cn.tcp);
 }

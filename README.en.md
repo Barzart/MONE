@@ -206,6 +206,14 @@ The full plan (architecture, stages, tools, license and comparison with ReactOS 
   - The rules are saved in `/configuracion/cortafuegos.txt`, which only the system can read or change: no program can unblock itself.
   - Test program `udp.exe`: talks UDP to an echo server (`scripts/eco-udp.py`) and checks that a datagram from another port does not get into a connected socket. The automatic test also blocks `internet.exe` with the firewall (Windows tells it "no permission") and allows it again.
   - Next: TLS for `https://`, the modern Realtek (RTL8111/8168) and Wi-Fi.
+- **Network, part 6: HTTPS (secure connections).**
+  - `descargar https://...` works: MONE speaks **TLS 1.3**, the encryption of secure web pages, written from scratch in the kernel: X25519 key agreement, ChaCha20-Poly1305 or AES-128-GCM encryption, and RSA (2048 to 4096 bits) and ECDSA (P-256 and P-384) signatures.
+  - **The server certificate is always checked**: that a trusted authority signed it, that it is valid now, that it belongs to the site you asked for, and that every intermediate authority is really allowed to sign. If anything is wrong, nothing is downloaded and MONE explains why in plain words ("the certificate belongs to another site", "it has expired"...).
+  - The trusted authorities are Mozilla's list (the same one Firefox and Linux use), in `/sistema/certificados`, which nobody can change while MONE runs.
+  - TLS 1.3 only: servers that only speak TLS 1.2 or older are refused with a clear message (few are left). No session resumption or 0-RTT either: less code, fewer attacks.
+  - The encryption uses no tables or branches that depend on the key (so it cannot be guessed by measuring time). That makes AES slow without help from the processor, so MONE prefers ChaCha20.
+  - Tests: `make prueba-cripto` builds the same kernel code on Linux with AddressSanitizer and compares it with Python's `cryptography` library (test vectors, about 150 signatures, good and bad certificate chains, 9,000 randomly altered certificates and real TLS connections). The boot test downloads over HTTPS (1 MiB too) and checks that expired certificates, certificates for another site, from an unknown authority or signed by a non-authority, and TLS 1.2 servers are refused.
+  - Next: HTTPS for Windows programs (WinHTTP or Schannel), the modern Realtek (RTL8111/8168) and Wi-Fi.
 
 Next in the plan: more Windows programs and, at the end, MONE 0.1 on USB.
 

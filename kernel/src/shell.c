@@ -126,7 +126,7 @@ static void cmd_help(void) {
             "  red                 muestra las tarjetas de red y la direccion IP\n"
             "  ping <ip o nombre>  prueba si otra computadora responde\n"
             "  dns <nombre>        busca la direccion IP de un nombre (ejemplo.com)\n"
-            "  descargar <url> [archivo]  descarga por http:// (y lo guarda)\n"
+            "  descargar <url> [archivo]  descarga por http:// o https:// (y lo guarda)\n"
             "  conexiones          lista las conexiones TCP abiertas\n"
             "  cortafuegos [bloquear|permitir <programa>]  quita o devuelve la red a un programa\n"
             "  quien               muestra con que usuario entraste\n"
