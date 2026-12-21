@@ -192,7 +192,14 @@ The full plan (architecture, stages, tools, license and comparison with ReactOS 
   - Test program `internet.exe`: downloads a page with Winsock like any Windows program would. The automatic test runs it normally (it downloads) and isolated (Windows tells it "no permission", error 10013).
   - Next: more cards (virtio-net, Realtek), UDP, firewall, TLS for `https://` and Wi-Fi.
 
-Next in the plan: more network cards, more Windows programs and, at the end, MONE 0.1 on USB.
+- **Network, part 4: more network cards.**
+  - **virtio-net** (1.x specification): the card of QEMU/KVM, Proxmox and many clouds. MONE reads its configuration structures from the PCI capabilities and uses two queues (receive and send).
+  - **Realtek RTL8139** (and the D-Link and Accton cards with the same chip): very common in PCs from the 2000s, good for "old PC mode". Its memory is taken below 4 GiB, because the card does not understand higher addresses.
+  - What each card hands over is measured before it is copied; if the RTL8139 ring looks broken, it is restarted.
+  - The automatic test now uses a different card in each configuration: e1000, e1000e, virtio-net and RTL8139, all with DHCP, ping, downloads and Winsock.
+  - Next: the modern Realtek (RTL8111/8168, the most common in today's PCs), firewall, UDP for programs, TLS for `https://` and Wi-Fi.
+
+Next in the plan: more Windows programs and, at the end, MONE 0.1 on USB.
 
 ## Build and test
 

@@ -11,7 +11,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#include "e1000.h"
+#include "netdrv.h"
 #include "heap.h"
 #include "net.h"
 #include "pci.h"
@@ -208,8 +208,7 @@ static void read_mac(struct e1000 *e, uint8_t mac[6]) {
     if (zero || (mac[0] & 1)) {
         /* La tarjeta no trajo una dirección válida: se inventa una
          * "administrada localmente" (bit 1 del primer byte). */
-        random_bytes(mac, 6);
-        mac[0] = (uint8_t)((mac[0] & 0xfc) | 0x02);
+        netdrv_random_mac(mac);
         wr(e, REG_RAL, (uint32_t)mac[0] | ((uint32_t)mac[1] << 8) | ((uint32_t)mac[2] << 16) | ((uint32_t)mac[3] << 24));
         wr(e, REG_RAH, (uint32_t)mac[4] | ((uint32_t)mac[5] << 8) | (1u << 31));
     }
