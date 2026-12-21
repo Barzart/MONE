@@ -44,9 +44,10 @@ WINE_DIR := $(BUILD)/wine
 WINE_DLLS := ntdll kernelbase kernel32 msvcrt ucrtbase apisetschema advapi32 sechost cryptbase
 WINE_PROGS := cmd notepad
 # DLL propias de MONE (user/sistema/): user32 y gdi32 con las ventanas, y
-# shell32, oleaut32, shlwapi, comctl32, comdlg32 y ole32 para los programas
+# shell32, oleaut32, shlwapi, comctl32, comdlg32 y ole32 para los programas,
+# y ws2_32 (Winsock) para que usen la red
 # (como el Bloc de notas de Wine o el Administrador de archivos de 7-Zip).
-MONE_DLLS := user32 gdi32 shell32 oleaut32 shlwapi comctl32 comdlg32 ole32
+MONE_DLLS := user32 gdi32 shell32 oleaut32 shlwapi comctl32 comdlg32 ole32 ws2_32
 MONE_DLL_FILES := $(patsubst %,$(BUILD)/sistema/%.dll,$(MONE_DLLS))
 # 7-Zip de consola (7za.exe): un programa real de Windows para probar MONE.
 SEVENZIP_VERSION := 26.00
@@ -54,7 +55,7 @@ SEVENZIP_DIR := $(BUILD)/7zip
 SEVENZIP_STAMP := $(SEVENZIP_DIR)/VERSION
 WINE_NLS := locale l_intl sortdefault c_437 c_850 c_1252 c_20127 normnfc normnfd normnfkc normnfkd normidna
 WINE_STAMP := $(WINE_DIR)/VERSION
-WIN_EXES := hola vuelve flotante falta holamundo hilos registro hijo padre ventana dibujos seguro
+WIN_EXES := hola vuelve flotante falta holamundo hilos registro hijo padre ventana dibujos seguro internet
 WIN_CC   := x86_64-w64-mingw32-gcc
 WIN_EXE_FILES := $(patsubst %,$(BUILD)/win/%.exe,$(WIN_EXES))
 
@@ -194,6 +195,7 @@ $(BUILD)/sistema/comctl32.dll: $(COMCTL32_SRCS) user/sistema/comctl32_int.h user
 	$(WIN_CC) -O2 -Wall -Wextra -Ikernel/src -Iuser/sistema -shared -nostdlib -e DllMain $(COMCTL32_SRCS) user/sistema/comctl32.def $(DLL_LIBS_comctl32) -lkernel32 -o $@
 	x86_64-w64-mingw32-strip $@
 $(BUILD)/sistema/comctl32.dll $(BUILD)/sistema/comdlg32.dll: $(BUILD)/sistema/libgdi32mone.a
+$(BUILD)/sistema/ws2_32.dll: kernel/src/monenet.h
 $(BUILD)/sistema/%.dll: user/sistema/%.c user/sistema/%.def
 	@mkdir -p $(dir $@)
 	$(WIN_CC) -O2 -Wall -Wextra -Ikernel/src -Iuser/sistema -shared -nostdlib -e DllMain $< user/sistema/$*.def $(DLL_LIBS_$*) -lkernel32 -o $@
@@ -206,6 +208,11 @@ $(BUILD)/sistema/%.dll: user/sistema/%.c user/sistema/%.def
 $(BUILD)/win/holamundo.exe $(BUILD)/win/hilos.exe $(BUILD)/win/registro.exe $(BUILD)/win/hijo.exe $(BUILD)/win/padre.exe $(BUILD)/win/seguro.exe: $(BUILD)/win/%.exe: user/win/%.c
 	@mkdir -p $(dir $@)
 	$(WIN_CC) -O2 -Wall $< -o $@
+
+# internet.exe usa la red con Winsock (ws2_32.dll).
+$(BUILD)/win/internet.exe: user/win/internet.c
+	@mkdir -p $(dir $@)
+	$(WIN_CC) -O2 -Wall $< -lws2_32 -o $@
 
 # ventana.exe es un programa de Windows con ventana (gcc -mwindows).
 $(BUILD)/win/ventana.exe: user/win/ventana.c

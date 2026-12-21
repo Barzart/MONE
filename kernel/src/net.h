@@ -130,6 +130,19 @@ struct tcp_conn *tcp_connect(ip4_t dst, uint16_t port, uint32_t timeout_ms, int 
 int64_t tcp_write(struct tcp_conn *c, const void *data, size_t len);
 /* Lee hasta len bytes: >0 leídos, 0 la otra parte terminó, <0 error. */
 int64_t tcp_read(struct tcp_conn *c, void *buf, size_t len, uint32_t timeout_ms);
+/* Sin esperar: empieza a conectar (luego tcp_status dice cómo va). */
+struct tcp_conn *tcp_connect_start(ip4_t dst, uint16_t port, int *err);
+#define TCP_ST_CONNECTING 1
+#define TCP_ST_READABLE   2   /* Hay datos, o terminó (leer dará 0 o error). */
+#define TCP_ST_WRITABLE   4
+#define TCP_ST_ERROR      8
+int tcp_status(struct tcp_conn *c);
+int tcp_error(struct tcp_conn *c);
+/* Pone en cola lo que quepa sin esperar: bytes aceptados o error. */
+int64_t tcp_try_write(struct tcp_conn *c, const void *data, size_t len);
+/* Manda el FIN pero sigue recibiendo (shutdown de Winsock). */
+void tcp_shutdown_send(struct tcp_conn *c);
+void tcp_local(struct tcp_conn *c, ip4_t *ip, uint16_t *port);
 /* Cierra con cuidado (FIN); la memoria se libera sola después. */
 void tcp_close(struct tcp_conn *c);
 void tcp_input_locked(struct netif *nif, ip4_t src, const uint8_t *p, size_t len);

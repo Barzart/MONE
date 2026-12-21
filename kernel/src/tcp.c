@@ -404,7 +404,7 @@ void tcp_tick_locked(uint64_t now) {
     }
 }
 
-struct tcp_conn *tcp_connect(ip4_t dst, uint16_t port, uint32_t timeout_ms, int *err) {
+struct tcp_conn *tcp_connect_start(ip4_t dst, uint16_t port, int *err) {
     struct tcp_conn *c = kzalloc(sizeof(*c));
     uint8_t *sbuf = kmalloc(SBUF), *rbuf = kmalloc(RBUF);
     if (c == NULL || sbuf == NULL || rbuf == NULL) {
@@ -447,12 +447,69 @@ struct tcp_conn *tcp_connect(ip4_t dst, uint16_t port, uint32_t timeout_ms, int 
     conns[slot] = c;
     output(c);
     net_lock_release(f);
+    *err = 0;
+    return c;
+}
 
+int tcp_status(struct tcp_conn *c) {
+    uint64_t f = net_lock_take();
+    int r = 0;
+    if (c->state == TCP_SYN_SENT) r |= TCP_ST_CONNECTING;
+    if (c->rlen > 0 || c->peer_fin || c->state == TCP_CLOSED) r |= TCP_ST_READABLE;
+    if ((c->state == TCP_ESTABLISHED || c->state == TCP_CLOSE_WAIT) && !c->fin_wanted && c->slen < SBUF) {
+        r |= TCP_ST_WRITABLE;
+    }
+    if (c->state == TCP_CLOSED && c->error) r |= TCP_ST_ERROR;
+    net_lock_release(f);
+    return r;
+}
+
+int tcp_error(struct tcp_conn *c) {
+    return c->error;
+}
+
+void tcp_local(struct tcp_conn *c, ip4_t *ip, uint16_t *port) {
+    *ip = c->nif ? c->nif->ip : 0;
+    *port = c->lport;
+}
+
+int64_t tcp_try_write(struct tcp_conn *c, const void *data, size_t len) {
+    uint64_t f = net_lock_take();
+    if ((c->state != TCP_ESTABLISHED && c->state != TCP_CLOSE_WAIT) || c->fin_wanted) {
+        int e = c->error ? c->error : NET_ECLOSED;
+        net_lock_release(f);
+        return e;
+    }
+    uint32_t room = SBUF - c->slen;
+    size_t n = len < room ? len : room;
+    memcpy(c->sbuf + c->slen, data, n);
+    c->slen += (uint32_t)n;
+    output(c);
+    net_lock_release(f);
+    return (int64_t)n;
+}
+
+void tcp_shutdown_send(struct tcp_conn *c) {
+    uint64_t f = net_lock_take();
+    if (c->state == TCP_ESTABLISHED || c->state == TCP_CLOSE_WAIT) {
+        c->state = c->state == TCP_ESTABLISHED ? TCP_FIN_WAIT_1 : TCP_LAST_ACK;
+        c->fin_wanted = true;
+        output(c);
+    }
+    net_lock_release(f);
+}
+
+struct tcp_conn *tcp_connect(ip4_t dst, uint16_t port, uint32_t timeout_ms, int *err) {
+    struct tcp_conn *c = tcp_connect_start(dst, port, err);
+    if (c == NULL) {
+        return NULL;
+    }
+    uint64_t f;
     uint64_t deadline = timer_ticks() + (uint64_t)timeout_ms * TIMER_HZ / 1000;
     while (c->state == TCP_SYN_SENT && timer_ticks() < deadline) {
         thread_sleep_ms(10);
     }
-    if (c->state != TCP_ESTABLISHED) {
+    if (c->state == TCP_SYN_SENT || c->state == TCP_CLOSED) {
         *err = c->error ? c->error : NET_ETIMEOUT;
         f = net_lock_take();
         finish(c, *err);
@@ -468,19 +525,9 @@ int64_t tcp_write(struct tcp_conn *c, const void *data, size_t len) {
     const uint8_t *p = data;
     size_t done = 0;
     while (done < len) {
-        uint64_t f = net_lock_take();
-        if (c->state != TCP_ESTABLISHED && c->state != TCP_CLOSE_WAIT) {
-            int e = c->error ? c->error : NET_ECLOSED;
-            net_lock_release(f);
-            return e;
-        }
-        uint32_t room = SBUF - c->slen;
-        size_t n = len - done < room ? len - done : room;
-        memcpy(c->sbuf + c->slen, p + done, n);
-        c->slen += (uint32_t)n;
-        done += n;
-        output(c);
-        net_lock_release(f);
+        int64_t n = tcp_try_write(c, p + done, len - done);
+        if (n < 0) return n;
+        done += (size_t)n;
         if (done < len) thread_sleep_ms(10);   /* Búfer lleno: esperar confirmaciones. */
     }
     return (int64_t)len;
@@ -518,7 +565,11 @@ void tcp_close(struct tcp_conn *c) {
     uint64_t f = net_lock_take();
     c->orphan = true;
     c->timer_at = timer_ticks() + ORPHAN_TICKS;
-    if (c->state == TCP_ESTABLISHED || c->state == TCP_CLOSE_WAIT) {
+    if (c->rlen > 0 && c->state != TCP_CLOSED && c->state != TCP_SYN_SENT) {
+        /* Se cierra sin leer todo: se corta de una vez (como hace Linux). */
+        send_segment(c, c->snd_nxt, F_RST | F_ACK, NULL, 0);
+        finish(c, 0);
+    } else if (c->state == TCP_ESTABLISHED || c->state == TCP_CLOSE_WAIT) {
         c->state = c->state == TCP_ESTABLISHED ? TCP_FIN_WAIT_1 : TCP_LAST_ACK;
         c->fin_wanted = true;
         output(c);

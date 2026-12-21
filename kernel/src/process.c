@@ -11,6 +11,7 @@
 #include "nt.h"
 #include "desktop.h"
 #include "process.h"
+#include "netsock.h"
 #include "sched.h"
 #include "random.h"
 #include "vfs.h"
@@ -99,6 +100,7 @@ struct process *process_create(const char *name) {
 /* Deja el proceso como terminado sin haber llegado a correr. */
 void process_abort(struct process *p) {
     desktop_process_gone(p);
+    net_sockets_cleanup(p);
     if (p->windows) {
         nt_process_cleanup(p);
     }
@@ -225,6 +227,7 @@ void process_thread_exit(int code) {
     }
     if (last) {
         desktop_process_gone(p); /* Sus ventanas, si abrió alguna. */
+        net_sockets_cleanup(p);  /* Y sus conexiones de red. */
         if (p->windows) {
             nt_process_cleanup(p); /* Handles y memoria virtual. */
         }

@@ -28,6 +28,8 @@ hace público y, si quieres, aparece tu nombre como quien lo encontró.
 - Cada programa tiene su propia memoria, y solo puede tocar sus propias ventanas.
 - Apps aisladas (`aislado <programa>`): solo ven su carpeta, `/sistema` y la
   carpeta del usuario.
+- Las apps aisladas no tienen red; cada programa solo usa sus propios
+  sockets.
 - Red: cada paquete que llega se mide y se revisa antes de usarlo; se
   descartan fragmentos IP, paquetes falsificados y ecos a la difusión; las
   respuestas de ping tienen un límite por segundo; la tabla ARP no acepta
@@ -67,6 +69,8 @@ becomes public and, if you want, you are credited as the finder.
 - Each program has its own memory and can only touch its own windows.
 - Isolated apps (`aislado <program>`): they only see their folder, `/sistema`
   and the user's folder.
+- Isolated apps have no network; each program can only use its own
+  sockets.
 - Network: every incoming packet is measured and checked before it is used;
   IP fragments, forged packets and echoes to the broadcast address are
   dropped; ping replies are rate-limited; the ARP table does not accept

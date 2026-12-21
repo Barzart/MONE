@@ -184,9 +184,15 @@ El plan completo (arquitectura, etapas, herramientas, licencia y comparación co
   - Seguridad DNS: cada pregunta sale de un puerto al azar con un número al azar; solo se cree una respuesta del servidor preguntado, con ese número, la misma pregunta y direcciones del nombre preguntado. Los nombres se leen con límites (contra bucles y paquetes cortados).
   - Seguridad TCP: número inicial y puerto al azar; un RST solo corta la conexión si trae el número exacto (RFC 5961), un SYN no la reinicia y los datos fuera de orden se descartan. La dirección de `descargar` se revisa para que nadie meta cabeceras falsas.
   - La prueba automática descarga de un servidor web de prueba (`scripts/servidor-http.py`) un texto, una redirección y 1 MiB que se revisa con su CRC32. El enrutador falso ahora también manda respuestas DNS falsas y ataca la conexión TCP con RST, SYN y datos falsos durante una descarga.
-  - Siguiente: Winsock para los programas de Windows, más tarjetas (virtio-net, Realtek), cortafuegos y wifi.
 
-Siguiente según el plan: la red (Winsock), más programas de Windows y, al final, MONE 0.1 en USB.
+- **Red, parte 3: Winsock, internet para los programas de Windows.**
+  - `ws2_32.dll` propia de MONE: `WSAStartup`, `socket`, `connect`, `send`, `recv`, `select`, `shutdown`, `closesocket`, `getaddrinfo`, `gethostbyname`, `inet_ntop` y las demás funciones básicas. El kernel hace el trabajo con su pila de red (llamadas `MNET_*`, ver `kernel/src/monenet.h`).
+  - Por ahora TCP de salida e IPv4: los programas pueden conectarse a servidores, pero todavía no recibir conexiones de fuera (`listen` y `accept` dicen que no) ni usar UDP.
+  - Seguridad: cada programa tiene sus propios sockets (no puede usar los de otro), los datos pasan siempre por un búfer del kernel, las conexiones se cierran solas cuando el programa termina, y **las apps aisladas no tienen red**.
+  - Programa de prueba `internet.exe`: descarga una página con Winsock como lo haría cualquier programa de Windows. La prueba automática lo corre normal (descarga) y aislado (Windows le dice "sin permiso", error 10013).
+  - Siguiente: más tarjetas (virtio-net, Realtek), UDP, cortafuegos, TLS para `https://` y wifi.
+
+Siguiente según el plan: más tarjetas de red, más programas de Windows y, al final, MONE 0.1 en USB.
 
 ## Compilar y probar
 
@@ -220,7 +226,7 @@ La ISO `build/mone.iso` también se puede grabar en un USB para probar en una PC
 | `kernel/linker.ld` | Cómo se coloca el kernel en memoria |
 | `limine.conf` | Configuración del cargador de arranque |
 | `user/win/` | Programas de Windows de prueba (`.exe`), compilados con MinGW |
-| `user/sistema/` | DLL propias de MONE (`user32`, `gdi32`, `comdlg32`, `comctl32`, `shlwapi`, `shell32`, `oleaut32`) |
+| `user/sistema/` | DLL propias de MONE (`user32`, `gdi32`, `comdlg32`, `comctl32`, `shlwapi`, `shell32`, `oleaut32`, `ws2_32`) |
 | `scripts/wine-parches/` | Arreglos pequeños a programas de Wine |
 | `fonts/` | MONE Letra, la letra del sistema (SIL OFL 1.1) |
 | `scripts/` | Descarga de dependencias, compilación de Wine y prueba de arranque |
