@@ -48,6 +48,7 @@ struct process {
     char app_dir[96];
     struct thread *thread;
     struct vfs_file *files[PROCESS_MAX_FILES]; /* Archivos abiertos. */
+    struct ksock *sockets[32];  /* Conexiones de red (netsock.c, MNET_MAX_SOCKETS). */
     /* Programas de Windows (ver nt.h). */
     bool windows;
     struct ntobj **handles;     /* Tabla de handles; el handle h es handles[h / 4 - 1]. */

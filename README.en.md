@@ -184,9 +184,15 @@ The full plan (architecture, stages, tools, license and comparison with ReactOS 
   - DNS security: each query leaves from a random port with a random number; an answer is only believed if it comes from the server that was asked, with that number, the same question and addresses for the name asked. Names are read with limits (against loops and cut packets).
   - TCP security: random initial number and port; a RST only closes the connection if it carries the exact number (RFC 5961), a SYN does not reset it and out-of-order data is dropped. The `descargar` address is checked so nobody can sneak fake headers in.
   - The automatic test downloads from a test web server (`scripts/servidor-http.py`) a text, a redirect and 1 MiB checked with its CRC32. The fake router now also sends forged DNS answers and attacks the TCP connection with RST, SYN and fake data during a download.
-  - Next: Winsock for Windows programs, more cards (virtio-net, Realtek), firewall and Wi-Fi.
 
-Next in the plan: the network (Winsock), more Windows programs and, at the end, MONE 0.1 on USB.
+- **Network, part 3: Winsock, the internet for Windows programs.**
+  - MONE's own `ws2_32.dll`: `WSAStartup`, `socket`, `connect`, `send`, `recv`, `select`, `shutdown`, `closesocket`, `getaddrinfo`, `gethostbyname`, `inet_ntop` and the other basic functions. The kernel does the work with its network stack (`MNET_*` calls, see `kernel/src/monenet.h`).
+  - For now outgoing TCP and IPv4: programs can connect to servers, but cannot yet accept connections from outside (`listen` and `accept` say no) or use UDP.
+  - Security: each program has its own sockets (it cannot use another's), data always goes through a kernel buffer, connections close by themselves when the program ends, and **isolated apps have no network**.
+  - Test program `internet.exe`: downloads a page with Winsock like any Windows program would. The automatic test runs it normally (it downloads) and isolated (Windows tells it "no permission", error 10013).
+  - Next: more cards (virtio-net, Realtek), UDP, firewall, TLS for `https://` and Wi-Fi.
+
+Next in the plan: more network cards, more Windows programs and, at the end, MONE 0.1 on USB.
 
 ## Build and test
 
@@ -220,7 +226,7 @@ The `build/mone.iso` image can also be written to a USB stick to try on a real P
 | `kernel/linker.ld` | How the kernel is placed in memory |
 | `limine.conf` | Bootloader configuration |
 | `user/win/` | Windows test programs (`.exe`), built with MinGW |
-| `user/sistema/` | MONE's own DLLs (`user32`, `gdi32`, `comdlg32`, `comctl32`, `shlwapi`, `shell32`, `oleaut32`) |
+| `user/sistema/` | MONE's own DLLs (`user32`, `gdi32`, `comdlg32`, `comctl32`, `shlwapi`, `shell32`, `oleaut32`, `ws2_32`) |
 | `scripts/wine-parches/` | Small fixes to Wine programs |
 | `fonts/` | MONE Letra, the system font (SIL OFL 1.1) |
 | `scripts/` | Dependency downloads, Wine and 7-Zip builds, and the boot test |

@@ -24,6 +24,8 @@
 #   6c. la red (cable): la tarjeta Intel e1000 o e1000e recibe una
 #      dirección por DHCP del "enrutador" de QEMU, "ping 10.0.2.2" contesta
 #      y se descarga por HTTP (TCP) de scripts/servidor-http.py, también 1 MiB;
+#      un programa de Windows (internet.exe) descarga con Winsock y, aislado,
+#      no tiene red;
 #      con RED_HOSTIL, un enrutador falso (scripts/red-hostil.py) le manda
 #      paquetes rotos y engañosos y MONE debe aguantarlos,
 #   7. el escritorio: se abre, se arrastra una ventana con el mouse, un clic
@@ -173,7 +175,7 @@ probar() {
         set -- "$@" -netdev dgram,id=hostil,local.type=inet,local.host=127.0.0.1,local.port=20771,remote.type=inet,remote.host=127.0.0.1,remote.port=20770 \
             -device e1000,netdev=hostil
     fi
-    timeout "$((TIMEOUT * 9))" qemu-system-x86_64 -M q35 -boot d -cdrom "$ISO" \
+    timeout "$((TIMEOUT * 12))" qemu-system-x86_64 -M q35 -boot d -cdrom "$ISO" \
         -display none -serial "file:$log" -monitor "unix:$sock,server,nowait" \
         -no-reboot "$@" 2>/dev/null &
     pid=$!
@@ -224,6 +226,14 @@ probar() {
             esperar "$log" "Descargado: /usuarios/arturo/grande.bin (1048576 bytes)" || resultado="FALLO (descarga de 1 MiB)"
             teclear "$sock" "suma /usuarios/arturo/grande.bin"
             esperar "$log" "CRC32 $SUMA_GRANDE" || resultado="FALLO (la descarga de 1 MiB llego cambiada)"
+        fi
+        if [ "$resultado" = "OK" ] && [ "$disco" != "-" ]; then
+            # Winsock: un programa de Windows descarga con ws2_32.dll; aislado no tiene red.
+            teclear "$sock" "esperar internet.exe"
+            esperar "$log" "Internet: todo correcto" || resultado="FALLO (Winsock: internet.exe no descargo)"
+            esperar "$log" "(internet) termino con codigo 0" || resultado="FALLO (internet.exe no termino bien)"
+            teclear "$sock" "aislado internet.exe"
+            esperar "$log" "(internet) termino con codigo 9" || resultado="FALLO (una app aislada pudo usar la red)"
         fi
         ;;
     " "*" -nic none"*)

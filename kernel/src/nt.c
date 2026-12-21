@@ -7,6 +7,8 @@
 #include <stdint.h>
 #include "console.h"
 #include "desktop.h"
+#include "monenet.h"
+#include "netsock.h"
 #include "moneui.h"
 #include "heap.h"
 #include "nt.h"
@@ -460,6 +462,7 @@ static ntstatus unix_call(uint64_t code, uint64_t args) {
         return STATUS_UNSUCCESSFUL;
     default:
         if (code >= MUI_FIRST && code <= MUI_LAST) return (ntstatus)desktop_ui_call((uint32_t)code, args);
+        if (code >= MNET_FIRST && code <= MNET_LAST) return net_socket_call((uint32_t)code, args);
         return STATUS_NOT_SUPPORTED;
     }
 }
