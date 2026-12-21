@@ -176,9 +176,17 @@ The full plan (architecture, stages, tools, license and comparison with ReactOS 
   - New commands: `red` (cards, IP address, DNS and packets) and `ping <ip>`.
   - Security: everything that comes from the network is treated as hostile. Headers are measured before they are read, checksums are verified, IP fragments, packets pretending to come from MONE and echoes to the broadcast address are dropped, ping replies are limited (50 per second), and the ARP table does not let a forged reply change the router's address (against "ARP poisoning").
   - The automatic test uses the e1000 and the e1000e: it gets an address by DHCP and pings the gateway. Another test connects MONE to a fake router (`scripts/red-hostil.py`) that sends it fake DHCP offers, broken packets, a ping flood and forged ARP replies: MONE must withstand all of it and keep working.
-  - Next: DNS (names like `example.com`) and TCP, then Winsock for Windows programs, more cards (virtio-net, Realtek) and Wi-Fi.
 
-Next in the plan: the network (DNS and TCP), more Windows programs and, at the end, MONE 0.1 on USB.
+- **Network, part 2: names (DNS), connections (TCP) and downloads.**
+  - **DNS**: MONE turns names like `example.com` into addresses by asking the servers given by DHCP, and keeps the answers for a while (at most 1 hour).
+  - **TCP**: MONE opens connections to other computers, resending what gets lost and with flow control (64 KiB window). Outgoing connections only: MONE still listens on no port.
+  - New commands: `dns <name>`, `descargar http://... [file]` (without a file it shows the text) and `conexiones`. `ping` also accepts names. HTTPS (encryption) comes later with TLS.
+  - DNS security: each query leaves from a random port with a random number; an answer is only believed if it comes from the server that was asked, with that number, the same question and addresses for the name asked. Names are read with limits (against loops and cut packets).
+  - TCP security: random initial number and port; a RST only closes the connection if it carries the exact number (RFC 5961), a SYN does not reset it and out-of-order data is dropped. The `descargar` address is checked so nobody can sneak fake headers in.
+  - The automatic test downloads from a test web server (`scripts/servidor-http.py`) a text, a redirect and 1 MiB checked with its CRC32. The fake router now also sends forged DNS answers and attacks the TCP connection with RST, SYN and fake data during a download.
+  - Next: Winsock for Windows programs, more cards (virtio-net, Realtek), firewall and Wi-Fi.
+
+Next in the plan: the network (Winsock), more Windows programs and, at the end, MONE 0.1 on USB.
 
 ## Build and test
 

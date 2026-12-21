@@ -98,6 +98,47 @@ bool net_udp_listen(uint16_t port, udp_handler handler);
 bool net_udp_send_locked(struct netif *nif, ip4_t dst, uint16_t src_port, uint16_t dst_port,
                          const void *data, size_t len);
 
+/* Candado de la red, para dns.c y tcp.c. */
+uint64_t net_lock_take(void);
+void net_lock_release(uint64_t flags);
+bool net_udp_listen_locked(uint16_t port, udp_handler handler);
+void net_udp_unlisten_locked(uint16_t port);
+/* Interfaz por la que se llega a dst (o NULL si no hay red). */
+struct netif *net_route_locked(ip4_t dst);
+bool net_ip_send_locked(struct netif *nif, ip4_t src, ip4_t dst, uint8_t proto,
+                        const uint8_t *hdr, size_t hlen, const uint8_t *data, size_t dlen);
+
+/* DNS (dns.c): convierte un nombre ("ejemplo.com") en dirección IPv4.
+ * También acepta una IP escrita con números. Devuelve 0 o un error NET_E*. */
+#define NET_ENONET    -1   /* No hay red o no hay servidor DNS. */
+#define NET_ENOTFOUND -2   /* El nombre no existe. */
+#define NET_ETIMEOUT  -3   /* Nadie contestó a tiempo. */
+#define NET_EBADNAME  -4   /* El nombre tiene caracteres no válidos. */
+#define NET_EREFUSED  -5   /* La otra computadora rechazó la conexión. */
+#define NET_ERESET    -6   /* La conexión se cortó. */
+#define NET_ENOMEM    -7
+#define NET_ECLOSED   -8   /* La conexión ya está cerrada. */
+int net_resolve(const char *name, ip4_t *out);
+const char *net_resolve_error(int err);
+void net_cmd_dns(const char *args);
+
+/* TCP (tcp.c): conexiones de salida. Las funciones esperan (duermen) y no
+ * se llaman con el candado tomado. MONE no acepta conexiones de fuera. */
+struct tcp_conn;
+struct tcp_conn *tcp_connect(ip4_t dst, uint16_t port, uint32_t timeout_ms, int *err);
+/* Manda todo; devuelve len o un error NET_E*. */
+int64_t tcp_write(struct tcp_conn *c, const void *data, size_t len);
+/* Lee hasta len bytes: >0 leídos, 0 la otra parte terminó, <0 error. */
+int64_t tcp_read(struct tcp_conn *c, void *buf, size_t len, uint32_t timeout_ms);
+/* Cierra con cuidado (FIN); la memoria se libera sola después. */
+void tcp_close(struct tcp_conn *c);
+void tcp_input_locked(struct netif *nif, ip4_t src, const uint8_t *p, size_t len);
+void tcp_tick_locked(uint64_t now);
+void net_cmd_tcp(void);
+
+/* HTTP (http.c): comando "descargar <url> [archivo]". */
+void net_cmd_download(char *args);
+
 /* Comandos de la consola. */
 void net_cmd_info(void);
 void net_cmd_ping(const char *args);

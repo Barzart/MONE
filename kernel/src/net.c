@@ -23,6 +23,7 @@ int memcmp(const void *a, const void *b, size_t n);
 #define ETH_ARP     0x0806
 #define IP_HDR      20
 #define IP_ICMP     1
+#define IP_TCP      6
 #define IP_UDP      17
 #define UDP_HDR     8
 
@@ -266,7 +267,7 @@ static bool ip_output_locked(struct netif *nif, ip4_t dst, const uint8_t *packet
 }
 
 /* Arma la cabecera IPv4 delante de hdr+data y la manda. */
-static bool ip_send_locked(struct netif *nif, ip4_t src, ip4_t dst, uint8_t proto,
+bool net_ip_send_locked(struct netif *nif, ip4_t src, ip4_t dst, uint8_t proto,
                            const uint8_t *hdr, size_t hlen, const uint8_t *data, size_t dlen) {
     static uint8_t packet[NET_MTU];
     if (IP_HDR + hlen + dlen > NET_MTU) {
@@ -309,20 +310,44 @@ bool net_udp_send_locked(struct netif *nif, ip4_t dst, uint16_t src_port, uint16
     uint32_t sum = csum_add(csum_add(csum_add(0, pseudo, 12), h, UDP_HDR), data, len);
     uint16_t c = csum_finish(sum);
     net_put16(h + 6, c == 0 ? 0xffff : c);
-    return ip_send_locked(nif, nif->ip, dst, IP_UDP, h, UDP_HDR, data, len);
+    return net_ip_send_locked(nif, nif->ip, dst, IP_UDP, h, UDP_HDR, data, len);
 }
 
-bool net_udp_listen(uint16_t port, udp_handler handler) {
-    uint64_t f = spin_lock(&net_lock);
-    bool ok = false;
+void net_udp_unlisten_locked(uint16_t port) {
+    for (int i = 0; i < UDP_LISTENERS; i++) {
+        if (udp_listeners[i].handler != NULL && udp_listeners[i].port == port) {
+            udp_listeners[i].handler = NULL;
+        }
+    }
+}
+
+bool net_udp_listen_locked(uint16_t port, udp_handler handler) {
+    for (int i = 0; i < UDP_LISTENERS; i++) {
+        if (udp_listeners[i].handler != NULL && udp_listeners[i].port == port) {
+            return false;
+        }
+    }
     for (int i = 0; i < UDP_LISTENERS; i++) {
         if (udp_listeners[i].handler == NULL) {
             udp_listeners[i].port = port;
             udp_listeners[i].handler = handler;
-            ok = true;
-            break;
+            return true;
         }
     }
+    return false;
+}
+
+uint64_t net_lock_take(void) {
+    return spin_lock(&net_lock);
+}
+
+void net_lock_release(uint64_t flags) {
+    spin_unlock(&net_lock, flags);
+}
+
+bool net_udp_listen(uint16_t port, udp_handler handler) {
+    uint64_t f = spin_lock(&net_lock);
+    bool ok = net_udp_listen_locked(port, handler);
     spin_unlock(&net_lock, f);
     return ok;
 }
@@ -391,7 +416,7 @@ static void icmp_input(struct netif *nif, ip4_t src, uint8_t ttl, const uint8_t 
         reply[0] = 0;
         net_put16(reply + 2, 0);
         net_put16(reply + 2, csum_finish(csum_add(0, reply, len)));
-        ip_send_locked(nif, nif->ip, src, IP_ICMP, reply, len, NULL, 0);
+        net_ip_send_locked(nif, nif->ip, src, IP_ICMP, reply, len, NULL, 0);
     } else if (p[0] == 0 && p[1] == 0) {
         if (ping_busy && !ping.got && src == ping.dst
          && net_get16(p + 4) == ping.id && net_get16(p + 6) == ping.seq) {
@@ -469,6 +494,8 @@ static void ipv4_input(struct netif *nif, const uint8_t *p, size_t len) {
         icmp_input(nif, src, p[8], payload, plen);
     } else if (proto == IP_UDP) {
         udp_input(nif, src, dst, payload, plen);
+    } else if (proto == IP_TCP && for_us) {
+        tcp_input_locked(nif, src, payload, plen);
     } else {
         nif->rx_dropped++;
     }
@@ -576,6 +603,11 @@ static void net_thread(void *arg) {
                 spin_unlock(&net_lock, f);
             }
         }
+        {
+            uint64_t f = spin_lock(&net_lock);
+            tcp_tick_locked(now);
+            spin_unlock(&net_lock, f);
+        }
         if (!busy) {
             thread_sleep_ms(1000 / TIMER_HZ);
         }
@@ -600,7 +632,7 @@ void net_init(void) {
 
 /* ---------- Ping ---------- */
 
-static struct netif *route_locked(ip4_t dst) {
+struct netif *net_route_locked(ip4_t dst) {
     for (int i = 0; i < if_count; i++) {
         if (ifs[i]->ip != 0 && (dst & ifs[i]->mask) == (ifs[i]->ip & ifs[i]->mask)) return ifs[i];
     }
@@ -615,7 +647,7 @@ int net_ping(ip4_t dst, uint16_t seq, uint32_t timeout_ms, uint8_t *ttl_out) {
         thread_sleep_ms(10);
     }
     uint64_t f = spin_lock(&net_lock);
-    struct netif *nif = route_locked(dst);
+    struct netif *nif = net_route_locked(dst);
     if (nif == NULL) {
         spin_unlock(&net_lock, f);
         __atomic_store_n(&ping_busy, false, __ATOMIC_RELEASE);
@@ -636,7 +668,7 @@ int net_ping(ip4_t dst, uint16_t seq, uint32_t timeout_ms, uint8_t *ttl_out) {
     for (int i = 0; i < 32; i++) msg[8 + i] = (uint8_t)("MONE: hola desde el camaron! ;-)"[i]);
     net_put16(msg + 2, csum_finish(csum_add(0, msg, sizeof(msg))));
     ping.sent_tick = timer_ticks();
-    bool sent = ip_send_locked(nif, nif->ip, dst, IP_ICMP, msg, sizeof(msg), NULL, 0);
+    bool sent = net_ip_send_locked(nif, nif->ip, dst, IP_ICMP, msg, sizeof(msg), NULL, 0);
     spin_unlock(&net_lock, f);
 
     int result = -1;
@@ -690,13 +722,22 @@ void net_cmd_info(void) {
 void net_cmd_ping(const char *args) {
     while (*args == ' ') args++;
     ip4_t dst;
-    if (!net_parse_ip(args, &dst)) {
-        kprintf("Uso: ping <direccion IP>, por ejemplo: ping 10.0.2.2\n");
+    if (*args == '\0') {
+        kprintf("Uso: ping <direccion o nombre>, por ejemplo: ping 10.0.2.2\n");
+        return;
+    }
+    int err = net_resolve(args, &dst);
+    if (err != 0) {
+        kprintf("No se encontro '%s': %s\n", args, net_resolve_error(err));
         return;
     }
     char a[16];
     net_format_ip(dst, a);
-    kprintf("Haciendo ping a %s con 32 bytes:\n", a);
+    if (net_parse_ip(args, &dst)) {
+        kprintf("Haciendo ping a %s con 32 bytes:\n", a);
+    } else {
+        kprintf("Haciendo ping a %s [%s] con 32 bytes:\n", args, a);
+    }
     int received = 0;
     for (uint16_t seq = 1; seq <= 4; seq++) {
         uint8_t ttl = 0;
