@@ -10,6 +10,8 @@ struct netif_ops {
     bool (*link_up)(struct netif *nif);
 };
 struct netif {
+    char name[8];
+    bool link;
     const struct netif_ops *ops;
     void *driver;
     uint64_t rx_dropped;

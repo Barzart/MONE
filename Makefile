@@ -319,7 +319,8 @@ prueba-cripto:
 	python3 pruebas/cripto/prueba.py $(BUILD)/prueba-cripto
 
 # El controlador RTL8111/8168 (QEMU no emula esa tarjeta) contra una
-# tarjeta falsa, con AddressSanitizer. Se copia el .c para que tome los
+# tarjeta falsa, y el wifi contra un punto de acceso falso (pruebas/red/ap.py),
+# con AddressSanitizer. Se copia el .c para que tome los
 # encabezados de mentira de pruebas/red/stubs.
 prueba-red:
 	@mkdir -p $(BUILD)/prueba-red
@@ -327,6 +328,11 @@ prueba-red:
 	cc -std=gnu11 -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all \
 	    -Ipruebas/red/stubs -I$(BUILD)/prueba-red pruebas/red/rtl8168.c -o $(BUILD)/prueba-red/rtl8168
 	$(BUILD)/prueba-red/rtl8168
+	cp kernel/src/wifi.c $(BUILD)/prueba-red/wifi-copia.c
+	cc -std=gnu11 -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all \
+	    -Ipruebas/red/stubs -I$(BUILD)/prueba-red -Ikernel/src pruebas/red/wifi.c \
+	    kernel/src/wpa.c kernel/src/aead.c kernel/src/crypto.c -o $(BUILD)/prueba-red/wifi
+	python3 pruebas/red/ap.py $(BUILD)/prueba-red/wifi
 
 test: $(ISO) disks
 	./scripts/test-boot.sh $(ISO) $(OVMF)

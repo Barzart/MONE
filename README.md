@@ -224,6 +224,12 @@ El plan completo (arquitectura, etapas, herramientas, licencia y comparación co
   - Lo que manda la tarjeta se revisa: largo de cada trama, que venga entera y sin errores. Las tramas cortas se rellenan con ceros al mandarlas.
   - QEMU no emula esta tarjeta, así que `make prueba-red` (también en CI) prueba el controlador en Linux contra una tarjeta falsa, con AddressSanitizer: 300 tramas dando vueltas al anillo, anillo lleno, descriptores malos y 200 000 descriptores al azar. Falta probarla en una PC de verdad: al arrancar, MONE escribe la versión del chip (`version del chip ...`), que sirve para avisar si alguna no funciona.
   - Siguiente: wifi.
+- **Wifi, parte 1: la parte común (sin tarjeta todavía).**
+  - `kernel/src/wifi.c`: buscar redes, unirse (autenticación abierta y asociación) y el saludo de 4 pasos de **WPA2-Personal**; cada trama va cifrada con CCMP (AES). Para el resto de MONE una tarjeta wifi será una interfaz de red más, con DHCP y todo.
+  - `kernel/src/wpa.c`: el cifrado de WPA2 (SHA-1, la clave a partir de la contraseña con PBKDF2, las claves de la conexión, AES Key Wrap y AES-CCM).
+  - Seguridad: se revisa el MIC de cada mensaje del saludo, que su contador siempre suba y que el cifrado del mensaje 3 sea el que la red anunció (nadie puede bajarnos a uno más débil); protegido contra KRACK (una clave puesta no se reinicia); con las claves puestas se tira todo lo que llegue sin cifrar, alterado o repetido. Las redes WEP, WPA1/TKIP, WPA3 y de empresa se rechazan con un mensaje claro.
+  - Pruebas (`make prueba-red`, también en CI): un punto de acceso falso hecho con Python (`pruebas/red/ap.py`, sin el código de MONE) se conecta y prueba ataques: tramas repetidas, alteradas y sin cifrar, mensaje 3 repetido, intento de bajar el cifrado, contraseña equivocada, redes que no se manejan y 4000 tramas rotas con AddressSanitizer. Las pruebas del cifrado de WPA2 van en `make prueba-cripto`.
+  - Siguiente: el controlador de las tarjetas wifi Intel y los comandos `wifi buscar` y `wifi conectar`.
 
 Siguiente según el plan: más programas de Windows y, al final, MONE 0.1 en USB.
 

@@ -225,7 +225,7 @@ static uint8_t sbox(uint8_t x) {
     return s ^ 0x63;
 }
 
-static void aes_expand(uint32_t rk[44], const uint8_t key[16]) {
+void aes128_expand(uint32_t rk[44], const uint8_t key[16]) {
     for (int i = 0; i < 4; i++) {
         rk[i] = (uint32_t)key[4 * i] << 24 | (uint32_t)key[4 * i + 1] << 16 | (uint32_t)key[4 * i + 2] << 8 | key[4 * i + 3];
     }
@@ -243,7 +243,7 @@ static void aes_expand(uint32_t rk[44], const uint8_t key[16]) {
     }
 }
 
-static void aes_encrypt(const uint32_t rk[44], const uint8_t in[16], uint8_t out[16]) {
+void aes128_encrypt(const uint32_t rk[44], const uint8_t in[16], uint8_t out[16]) {
     uint8_t s[16];
     for (int i = 0; i < 16; i++) s[i] = in[i] ^ (uint8_t)(rk[i / 4] >> (24 - 8 * (i % 4)));
     for (int round = 1; round <= 10; round++) {
@@ -314,7 +314,7 @@ static void gcm_ctr(const struct aead *a, const uint8_t nonce[12], const uint8_t
     uint32_t n = 2;   /* El 1 es para la etiqueta. */
     while (len > 0) {
         ctr[12] = (uint8_t)(n >> 24); ctr[13] = (uint8_t)(n >> 16); ctr[14] = (uint8_t)(n >> 8); ctr[15] = (uint8_t)n;
-        aes_encrypt(a->aes_rk, ctr, ks);
+        aes128_encrypt(a->aes_rk, ctr, ks);
         size_t k = len < 16 ? len : 16;
         for (size_t i = 0; i < k; i++) out[i] = in[i] ^ ks[i];
         in += k;
@@ -336,7 +336,7 @@ static void gcm_tag(const struct aead *a, const uint8_t nonce[12], const uint8_t
     uint8_t j0[16], ek[16];
     memcpy(j0, nonce, 12);
     j0[12] = 0; j0[13] = 0; j0[14] = 0; j0[15] = 1;
-    aes_encrypt(a->aes_rk, j0, ek);
+    aes128_encrypt(a->aes_rk, j0, ek);
     put_be64(tag, y[0]);
     put_be64(tag + 8, y[1]);
     for (int i = 0; i < 16; i++) tag[i] ^= ek[i];
@@ -352,9 +352,9 @@ void aead_init(struct aead *a, enum aead_kind kind, const uint8_t *key) {
         memcpy(a->key, key, 32);
     } else {
         memcpy(a->key, key, 16);
-        aes_expand(a->aes_rk, key);
+        aes128_expand(a->aes_rk, key);
         uint8_t zero[16] = { 0 }, h[16];
-        aes_encrypt(a->aes_rk, zero, h);
+        aes128_encrypt(a->aes_rk, zero, h);
         a->gcm_h[0] = be64(h);
         a->gcm_h[1] = be64(h + 8);
     }

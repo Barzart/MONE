@@ -174,6 +174,97 @@ for i, (cert, extra, ruta, quiero) in enumerate(casos):
         srv.wait()
     revisar("TLS %s %s %s" % (cert, " ".join(extra), ruta), r == quiero, "dio '%s'" % r)
 
+# 6. Wifi (WPA2): SHA-1, HMAC, PBKDF2, PRF, PTK, AES Key Wrap y AES-CCM.
+import hmac as hmac_mod
+import random
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from cryptography.hazmat.primitives.keywrap import aes_key_wrap
+from cryptography.hazmat.primitives.ciphers.aead import AESCCM
+
+p = compilar("wifi", ["wpa", "aead", "crypto"])
+rnd = random.Random(802)
+ordenes, esperado, nombres = [], [], []
+
+
+def caso(nombre, orden, quiero):
+    nombres.append(nombre)
+    ordenes.append(orden)
+    esperado.append(quiero)
+
+
+def h(b):
+    return b.hex() if b else "-"
+
+
+def prf(key, label, data, n):
+    out = b""
+    i = 0
+    while len(out) < n:
+        out += hmac_mod.new(key, label + b"\0" + data + bytes([i]), hashlib.sha1).digest()
+        i += 1
+    return out[:n]
+
+
+for n in (0, 3, 55, 56, 64, 65, 1000):
+    d = bytes(rnd.randrange(256) for _ in range(n))
+    caso("SHA-1 %d bytes" % n, "sha1 " + h(d), hashlib.sha1(d).hexdigest())
+for kl in (5, 64, 100):
+    k = bytes(rnd.randrange(256) for _ in range(kl))
+    m = bytes(rnd.randrange(256) for _ in range(77))
+    caso("HMAC-SHA1 clave %d" % kl, "hmac %s %s" % (h(k), h(m)), hmac_mod.new(k, m, hashlib.sha1).hexdigest())
+# El vector del estándar (802.11, anexo J): "password" en la red "IEEE".
+caso("PMK del estandar", "pmk %s %s" % (b"password".hex(), b"IEEE".hex()),
+     "f42c6fc52df0ebef9ebb4b90b38a5f902e83fe1b135a70e23aed762e9710a12e")
+caso("PMK larga", "pmk %s %s" % ((b"x" * 63).hex(), (b"S" * 32).hex()),
+     hashlib.pbkdf2_hmac("sha1", b"x" * 63, b"S" * 32, 4096, 32).hex())
+caso("PMK muy corta", "pmk %s %s" % (b"1234567".hex(), b"red".hex()), "FAIL")
+caso("PMK con salto de linea", "pmk %s %s" % (b"12345678\n".hex(), b"red".hex()), "FAIL")
+k, d = bytes(range(32)), bytes(range(76))
+caso("PRF-384", "prf %s %s %s 48" % (h(k), b"Pairwise key expansion".hex(), h(d)), prf(k, b"Pairwise key expansion", d, 48).hex())
+pmk = bytes(rnd.randrange(256) for _ in range(32))
+aa, spa = bytes.fromhex("020000000001"), bytes.fromhex("020000000002")
+an, sn = bytes(rnd.randrange(256) for _ in range(32)), bytes(rnd.randrange(256) for _ in range(32))
+datos = min(aa, spa) + max(aa, spa) + min(an, sn) + max(an, sn)
+caso("PTK", "ptk %s %s %s %s %s" % (h(pmk), h(aa), h(spa), h(an), h(sn)), prf(pmk, b"Pairwise key expansion", datos, 48).hex())
+caso("PTK al reves", "ptk %s %s %s %s %s" % (h(pmk), h(spa), h(aa), h(sn), h(an)), prf(pmk, b"Pairwise key expansion", datos, 48).hex())
+for i in range(50):
+    k, blk = bytes(rnd.randrange(256) for _ in range(16)), bytes(rnd.randrange(256) for _ in range(16))
+    dec = Cipher(algorithms.AES(k), modes.ECB()).decryptor().update(blk)
+    caso("AES descifrar %d" % i, "dec %s %s" % (h(k), h(blk)), dec.hex())
+for n in (16, 24, 32, 40):
+    kek, key = bytes(rnd.randrange(256) for _ in range(16)), bytes(rnd.randrange(256) for _ in range(n))
+    w = aes_key_wrap(kek, key)
+    caso("Key Unwrap %d" % n, "unwrap %s %s" % (h(kek), h(w)), key.hex())
+    mal = bytearray(w)
+    mal[rnd.randrange(len(mal))] ^= 1 << rnd.randrange(8)
+    caso("Key Unwrap %d alterado" % n, "unwrap %s %s" % (h(kek), h(bytes(mal))), "FAIL")
+caso("Key Unwrap muy corto", "unwrap %s %s" % (h(bytes(16)), h(bytes(16))), "FAIL")
+caso("Key Unwrap no multiplo de 8", "unwrap %s %s" % (h(bytes(16)), h(bytes(30))), "FAIL")
+for i, (al, pl) in enumerate([(22, 0), (22, 1), (22, 15), (22, 16), (24, 1500), (30, 33), (0, 20), (14, 2300)]):
+    k = bytes(rnd.randrange(256) for _ in range(16))
+    nonce = bytes(rnd.randrange(256) for _ in range(13))
+    aad = bytes(rnd.randrange(256) for _ in range(al))
+    pt = bytes(rnd.randrange(256) for _ in range(pl))
+    ct = AESCCM(k, tag_length=8).encrypt(nonce, pt, aad or None)
+    caso("CCMP cifrar aad=%d datos=%d" % (al, pl), "seal %s %s %s %s" % (h(k), h(nonce), h(aad), h(pt)), ct.hex())
+    caso("CCMP descifrar aad=%d datos=%d" % (al, pl), "open %s %s %s %s" % (h(k), h(nonce), h(aad), h(ct)), h(pt))
+    for j in range(3):
+        mal = bytearray(ct)
+        mal[rnd.randrange(len(mal))] ^= 1 << rnd.randrange(8)
+        caso("CCMP alterado %d.%d" % (i, j), "open %s %s %s %s" % (h(k), h(nonce), h(aad), h(bytes(mal))), "FAIL")
+    if al:
+        mal = bytearray(aad)
+        mal[0] ^= 1
+        caso("CCMP cabecera alterada %d" % i, "open %s %s %s %s" % (h(k), h(nonce), h(bytes(mal)), h(ct)), "FAIL")
+
+res = correr(p, entrada="\n".join(ordenes) + "\n").splitlines()
+ok = len(res) == len(ordenes)
+for nombre, r, q in zip(nombres, res, esperado):
+    if r != q:
+        revisar("wifi: " + nombre, False, "dio %s, se esperaba %s" % (r[:80], q[:80]))
+        ok = False
+revisar("wifi: %d casos de WPA2 (SHA-1, PBKDF2, PRF, PTK, AES, Key Wrap, CCMP)" % len(ordenes), ok)
+
 print()
 if fallos:
     print("FALLARON %d pruebas" % len(fallos))
