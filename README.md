@@ -219,7 +219,11 @@ El plan completo (arquitectura, etapas, herramientas, licencia y comparación co
   - Redirecciones (nunca de https a http), respuestas en trozos (chunked) y descargas cortadas (dan error en vez de un archivo a medias).
   - Programa de prueba `web.exe`: baja por HTTPS con WinHTTP y WinINet (también 1 MiB), sigue una redirección y comprueba que cada certificado malo da su error de Windows (12037 vencido, 12038 otro sitio, 12045 autoridad desconocida, 12175 los demás).
   - Por ahora: solo modo síncrono (sin `WINHTTP_FLAG_ASYNC`), sin proxy, sin caché ni cookies guardadas, sin FTP.
-  - Siguiente: la Realtek moderna (RTL8111/8168) y wifi.
+- **Red, parte 8: Realtek RTL8111/8168, la tarjeta con cable más común.**
+  - Controlador para Realtek RTL8111/8168 (gigabit, la de casi todas las placas base de los últimos 15 años), RTL8169 (gigabit, PCI) y RTL8101/8102 (100 Mbit), y las D-Link, Linksys y US Robotics con esos chips. Las RTL8125 (2,5 gigabit) son otra cosa y todavía no.
+  - Lo que manda la tarjeta se revisa: largo de cada trama, que venga entera y sin errores. Las tramas cortas se rellenan con ceros al mandarlas.
+  - QEMU no emula esta tarjeta, así que `make prueba-red` (también en CI) prueba el controlador en Linux contra una tarjeta falsa, con AddressSanitizer: 300 tramas dando vueltas al anillo, anillo lleno, descriptores malos y 200 000 descriptores al azar. Falta probarla en una PC de verdad: al arrancar, MONE escribe la versión del chip (`version del chip ...`), que sirve para avisar si alguna no funciona.
+  - Siguiente: wifi.
 
 Siguiente según el plan: más programas de Windows y, al final, MONE 0.1 en USB.
 

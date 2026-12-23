@@ -96,7 +96,7 @@ OBJS := $(patsubst %.c,$(BUILD)/obj/%.o,$(SRCS)) $(patsubst %.S,$(BUILD)/obj/%.o
         $(BUILD)/obj/programs-data.o $(BUILD)/obj/gen/font.o $(BUILD)/obj/gen/letra-kernel.o
 
 .SECONDARY:
-.PHONY: all deps disks wine 7zip run-bios run-uefi test prueba-cripto clean
+.PHONY: all deps disks wine 7zip run-bios run-uefi test prueba-cripto prueba-red clean
 
 all: $(ISO)
 
@@ -317,6 +317,16 @@ run-uefi: $(ISO) $(BUILD)/disco-gpt.img
 # AddressSanitizer y comparado con la biblioteca cryptography de Python.
 prueba-cripto:
 	python3 pruebas/cripto/prueba.py $(BUILD)/prueba-cripto
+
+# El controlador RTL8111/8168 (QEMU no emula esa tarjeta) contra una
+# tarjeta falsa, con AddressSanitizer. Se copia el .c para que tome los
+# encabezados de mentira de pruebas/red/stubs.
+prueba-red:
+	@mkdir -p $(BUILD)/prueba-red
+	cp kernel/src/rtl8168.c $(BUILD)/prueba-red/rtl8168-copia.c
+	cc -std=gnu11 -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all \
+	    -Ipruebas/red/stubs -I$(BUILD)/prueba-red pruebas/red/rtl8168.c -o $(BUILD)/prueba-red/rtl8168
+	$(BUILD)/prueba-red/rtl8168
 
 test: $(ISO) disks
 	./scripts/test-boot.sh $(ISO) $(OVMF)

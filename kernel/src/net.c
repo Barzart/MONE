@@ -625,6 +625,7 @@ void net_init(void) {
     e1000_init();
     virtio_net_init();
     rtl8139_init();
+    rtl8168_init();
     if (if_count == 0) {
         kprintf("Red: no se encontro ninguna tarjeta de red compatible\n");
         return;
