@@ -224,6 +224,12 @@ The full plan (architecture, stages, tools, license and comparison with ReactOS 
   - What the card hands over is checked: the length of each frame, that it comes whole and without errors. Short frames are padded with zeros when sent.
   - QEMU does not emulate this card, so `make prueba-red` (also in CI) tests the driver on Linux against a fake card, with AddressSanitizer: 300 frames going around the ring, a full ring, bad descriptors and 200,000 random descriptors. It still needs testing on a real PC: at boot, MONE prints the chip version (`version del chip ...`), which helps report a card that does not work.
   - Next: Wi-Fi.
+- **Wi-Fi, part 1: the shared part (no card yet).**
+  - `kernel/src/wifi.c`: scanning, joining (open authentication and association) and the **WPA2-Personal** 4-way handshake; every frame is encrypted with CCMP (AES). For the rest of MONE a Wi-Fi card will be one more network interface, with DHCP and all.
+  - `kernel/src/wpa.c`: WPA2 cryptography (SHA-1, the key from the password with PBKDF2, the connection keys, AES Key Wrap and AES-CCM).
+  - Security: the MIC of every handshake message is checked, its counter must always go up, and the cipher in message 3 must be the one the network announced (nobody can downgrade us); protected against KRACK (an installed key is never reset); once keys are installed, anything that arrives unencrypted, altered or replayed is dropped. WEP, WPA1/TKIP, WPA3 and enterprise networks are refused with a clear message.
+  - Tests (`make prueba-red`, also in CI): a fake access point written in Python (`pruebas/red/ap.py`, without MONE's code) connects and tries attacks: replayed, altered and unencrypted frames, a replayed message 3, a downgrade attempt, a wrong password, unsupported networks and 4,000 broken frames under AddressSanitizer. The WPA2 crypto tests are in `make prueba-cripto`.
+  - Next: the driver for Intel Wi-Fi cards and the `wifi buscar` and `wifi conectar` commands.
 
 Next in the plan: more Windows programs and, at the end, MONE 0.1 on USB.
 

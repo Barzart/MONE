@@ -30,6 +30,11 @@ bool aead_open(const struct aead *a, const uint8_t nonce[AEAD_NONCE], const uint
                const uint8_t *in, size_t len, const uint8_t tag[AEAD_TAG], uint8_t *out);
 void aead_wipe(struct aead *a);
 
+/* AES-128 de un bloque (lo usa también el wifi: CCMP y AES Key Wrap).
+ * Sin tablas: no tarda distinto según la clave. */
+void aes128_expand(uint32_t rk[44], const uint8_t key[16]);
+void aes128_encrypt(const uint32_t rk[44], const uint8_t in[16], uint8_t out[16]);
+
 /* El bloque de ChaCha20 (también para pruebas). */
 void chacha20_xor(const uint8_t key[32], uint32_t counter, const uint8_t nonce[12],
                   const uint8_t *in, uint8_t *out, size_t len);

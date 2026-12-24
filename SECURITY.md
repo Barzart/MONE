@@ -51,6 +51,14 @@ hace público y, si quieres, aparece tu nombre como quien lo encontró.
   https a http; las respuestas del servidor se revisan (cabeceras de hasta
   16 KB, un solo Content-Length, trozos válidos) y una descarga cortada es un
   error, no un archivo a medias.
+- Wifi: solo WPA2-Personal con CCMP (o redes abiertas); WEP, WPA1/TKIP,
+  WPA3 y redes que exigen PMF se rechazan. El saludo de 4 pasos revisa MIC,
+  contador y ANonce, y que el RSN del mensaje 3 sea el anunciado (contra
+  rebajas); una clave puesta nunca se reinicia (KRACK); con claves puestas
+  se tira todo lo que llegue sin cifrar o con PN repetido. Sin PMF, una
+  trama de "desconexión" falsa todavía puede sacarnos de la red (como en
+  casi todos los equipos con WPA2). `make prueba-red` lo ataca con un punto
+  de acceso falso.
 - UDP para los programas: puerto al azar, sin difusión, sin puertos fijos
   (no hay servidores), cola de tamaño fijo por socket y, con `connect`, solo
   se acepta lo que manda esa dirección.
@@ -115,6 +123,14 @@ becomes public and, if you want, you are credited as the finder.
   server responses are checked (headers up to 16 KB, a single
   Content-Length, valid chunks) and a cut-off download is an error, not a
   half file.
+- Wi-Fi: only WPA2-Personal with CCMP (or open networks); WEP, WPA1/TKIP,
+  WPA3 and networks that require PMF are refused. The 4-way handshake checks
+  MIC, counter and ANonce, and that the RSN in message 3 is the announced one
+  (against downgrades); an installed key is never reset (KRACK); with keys
+  installed, anything unencrypted or with a repeated PN is dropped. Without
+  PMF, a forged "disconnect" frame can still kick us off the network (as on
+  almost all WPA2 devices). `make prueba-red` attacks it with a fake access
+  point.
 - UDP for programs: random port, no broadcast, no fixed ports (no servers),
   a fixed-size queue per socket and, after `connect`, only what that address
   sends is accepted.
