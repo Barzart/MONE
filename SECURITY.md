@@ -58,7 +58,10 @@ hace público y, si quieres, aparece tu nombre como quien lo encontró.
   se tira todo lo que llegue sin cifrar o con PN repetido. Sin PMF, una
   trama de "desconexión" falsa todavía puede sacarnos de la red (como en
   casi todos los equipos con WPA2). `make prueba-red` lo ataca con un punto
-  de acceso falso.
+  de acceso falso. Las redes guardadas no guardan la contraseña, solo la
+  PMK de cada red, en /configuracion/wifi.txt (solo el kernel lo lee; el
+  disco todavía no va cifrado, así que quien tenga el disco en la mano
+  puede entrar a esas redes, pero no saber la contraseña).
 - UDP para los programas: puerto al azar, sin difusión, sin puertos fijos
   (no hay servidores), cola de tamaño fijo por socket y, con `connect`, solo
   se acepta lo que manda esa dirección.
@@ -130,7 +133,10 @@ becomes public and, if you want, you are credited as the finder.
   installed, anything unencrypted or with a repeated PN is dropped. Without
   PMF, a forged "disconnect" frame can still kick us off the network (as on
   almost all WPA2 devices). `make prueba-red` attacks it with a fake access
-  point.
+  point. Saved networks do not store the password, only each network's PMK,
+  in /configuracion/wifi.txt (only the kernel reads it; the disk is not
+  encrypted yet, so someone holding the disk can join those networks, but
+  cannot learn the password).
 - UDP for programs: random port, no broadcast, no fixed ports (no servers),
   a fixed-size queue per socket and, after `connect`, only what that address
   sends is accepted.

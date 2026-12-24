@@ -229,7 +229,13 @@ El plan completo (arquitectura, etapas, herramientas, licencia y comparación co
   - `kernel/src/wpa.c`: el cifrado de WPA2 (SHA-1, la clave a partir de la contraseña con PBKDF2, las claves de la conexión, AES Key Wrap y AES-CCM).
   - Seguridad: se revisa el MIC de cada mensaje del saludo, que su contador siempre suba y que el cifrado del mensaje 3 sea el que la red anunció (nadie puede bajarnos a uno más débil); protegido contra KRACK (una clave puesta no se reinicia); con las claves puestas se tira todo lo que llegue sin cifrar, alterado o repetido. Las redes WEP, WPA1/TKIP, WPA3 y de empresa se rechazan con un mensaje claro.
   - Pruebas (`make prueba-red`, también en CI): un punto de acceso falso hecho con Python (`pruebas/red/ap.py`, sin el código de MONE) se conecta y prueba ataques: tramas repetidas, alteradas y sin cifrar, mensaje 3 repetido, intento de bajar el cifrado, contraseña equivocada, redes que no se manejan y 4000 tramas rotas con AddressSanitizer. Las pruebas del cifrado de WPA2 van en `make prueba-cripto`.
-  - Siguiente: el controlador de las tarjetas wifi Intel y los comandos `wifi buscar` y `wifi conectar`.
+  - Siguiente: los comandos `wifi buscar` y `wifi conectar`, y el controlador de las tarjetas wifi Intel.
+- **Wifi, parte 2: el comando `wifi` y las redes guardadas.**
+  - `wifi buscar` lista las redes (señal, seguridad y si está guardada), `wifi conectar <red>` pide la contraseña sin mostrarla, `wifi desconectar`, `wifi guardadas` y `wifi olvidar <red>` (solo administradores). Al arrancar, MONE se conecta sola a la red guardada que mejor se oiga, y vuelve a conectarse si se cae.
+  - Las contraseñas no se guardan: se guarda solo la clave de cada red (la PMK de WPA2), en `/configuracion/wifi.txt`, que ningún programa puede leer. Con ella se entra a esa red, pero no se puede sacar la contraseña, que mucha gente repite en otros lados. Si una red rechaza la clave guardada, MONE espera 5 minutos antes de volver a probar.
+  - Los nombres de red se muestran limpios (un nombre con caracteres raros no puede ensuciar la pantalla).
+  - Pruebas: `make prueba-red` prueba el archivo de redes guardadas (ida y vuelta, líneas rotas y 20000 archivos al azar); la prueba de arranque revisa que `wifi` avise claro cuando no hay tarjeta.
+  - Siguiente: el controlador de las tarjetas wifi Intel (hace falta probarlo en una laptop real).
 
 Siguiente según el plan: más programas de Windows y, al final, MONE 0.1 en USB.
 

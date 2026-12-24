@@ -797,8 +797,12 @@ static void request(struct wifi *w, enum req r) {
 }
 
 bool wifi_start_scan(struct wifi *w) {
-    request(w, REQ_SCAN);
-    return true;
+    /* Buscar cambia de canal: no se puede mientras está unida a una red. */
+    uint64_t f = spin_lock(&w->lock);
+    bool ok = w->req == REQ_NONE && (w->state == WIFI_IDLE || w->state == WIFI_SCANNING);
+    if (ok) w->req = REQ_SCAN;
+    spin_unlock(&w->lock, f);
+    return ok;
 }
 
 int wifi_results(struct wifi *w, struct wifi_bss *out, int max) {
@@ -814,23 +818,37 @@ int wifi_results(struct wifi *w, struct wifi_bss *out, int max) {
 
 enum wifi_result wifi_connect(struct wifi *w, const uint8_t *ssid, size_t ssid_len, const char *pass) {
     if (ssid_len == 0 || ssid_len > WIFI_SSID_MAX) return WIFI_ERR_NOT_FOUND;
-    uint8_t pmk[32] = { 0 };
+    uint8_t pmk[32];
     bool secure = pass != NULL && pass[0] != 0;
     if (secure) {
         size_t n = 0;
         while (pass[n] && n < 64) n++;
         if (!wpa_pmk(pass, n, ssid, ssid_len, pmk)) return WIFI_ERR_PASSWORD;
     }
+    enum wifi_result r = wifi_connect_pmk(w, ssid, ssid_len, secure ? pmk : NULL);
+    crypto_wipe(pmk, sizeof(pmk));
+    return r;
+}
+
+enum wifi_result wifi_connect_pmk(struct wifi *w, const uint8_t *ssid, size_t ssid_len, const uint8_t pmk[32]) {
+    if (ssid_len == 0 || ssid_len > WIFI_SSID_MAX) return WIFI_ERR_NOT_FOUND;
     uint64_t f = spin_lock(&w->lock);
     memcpy(w->want_ssid, ssid, ssid_len);
     w->want_ssid_len = ssid_len;
-    w->want_secure = secure;
-    memcpy(w->want_pmk, pmk, 32);
+    w->want_secure = pmk != NULL;
+    if (pmk != NULL) memcpy(w->want_pmk, pmk, 32); else crypto_wipe(w->want_pmk, 32);
     w->req = REQ_CONNECT;
     w->result = WIFI_OK;
     spin_unlock(&w->lock, f);
-    crypto_wipe(pmk, sizeof(pmk));
     return WIFI_OK;
+}
+
+bool wifi_current(struct wifi *w, struct wifi_bss *out) {
+    uint64_t f = spin_lock(&w->lock);
+    bool on = w->state == WIFI_CONNECTED && w->req == REQ_NONE;
+    if (on) *out = w->cur;
+    spin_unlock(&w->lock, f);
+    return on;
 }
 
 void wifi_disconnect(struct wifi *w) { request(w, REQ_DISCONNECT); }
