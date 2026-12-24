@@ -82,12 +82,18 @@ void wifi_scan_done(struct wifi *w);
 int wifi_count(void);
 struct wifi *wifi_get(int index);
 const char *wifi_name(struct wifi *w);
+/* false si está conectada (o conectándose): buscar cambia de canal. */
 bool wifi_start_scan(struct wifi *w);
 int wifi_results(struct wifi *w, struct wifi_bss *out, int max);
 /* Conecta a la red "ssid" (pass = NULL o "" para una red abierta). Calcula
  * la clave con la contraseña antes de volver (tarda un momento). */
 enum wifi_result wifi_connect(struct wifi *w, const uint8_t *ssid, size_t ssid_len, const char *pass);
+/* Igual, con la clave ya calculada (wpa_pmk), por ejemplo una red guardada.
+ * pmk = NULL para una red abierta. */
+enum wifi_result wifi_connect_pmk(struct wifi *w, const uint8_t *ssid, size_t ssid_len, const uint8_t pmk[32]);
 void wifi_disconnect(struct wifi *w);
+/* La red a la que está conectada (false si no lo está). */
+bool wifi_current(struct wifi *w, struct wifi_bss *out);
 enum wifi_state wifi_state(struct wifi *w, enum wifi_result *last);
 const char *wifi_result_text(enum wifi_result r);
 

@@ -249,7 +249,7 @@ void users_init(void) {
 /* --- Leer de la consola --- */
 
 /* Lee una línea. secret: muestra '*' en lugar de las letras. */
-static void read_line(char *buf, size_t size, bool secret) {
+void users_read_line(char *buf, size_t size, bool secret) {
     size_t len = 0;
     for (;;) {
         char c = keyboard_read_char();
@@ -279,9 +279,9 @@ static void read_line(char *buf, size_t size, bool secret) {
 static bool ask_new_password(char *out, size_t size) {
     char again[USER_PASS_MAX];
     kprintf("Contrasena nueva (al menos %d letras): ", MIN_PASSWORD);
-    read_line(out, size, true);
+    users_read_line(out, size, true);
     kprintf("Repite la contrasena: ");
-    read_line(again, sizeof(again), true);
+    users_read_line(again, sizeof(again), true);
     bool ok = true;
     if (str_len(out) < MIN_PASSWORD) {
         kprintf("La contrasena es muy corta.\n");
@@ -333,7 +333,7 @@ static void first_user(void) {
     for (;;) {
         char name[USER_NAME_MAX], pass[USER_PASS_MAX];
         kprintf("Nombre de usuario (minusculas, numeros, - y _): ");
-        read_line(name, sizeof(name), false);
+        users_read_line(name, sizeof(name), false);
         if (!valid_name(name)) {
             kprintf("Ese nombre no sirve. Usa de 1 a 20 letras minusculas sin acentos o numeros.\n");
             continue;
@@ -369,9 +369,9 @@ void users_console_login(void) {
     for (;;) {
         char name[USER_NAME_MAX], pass[USER_PASS_MAX];
         kprintf("\nIniciar sesion en MONE\nUsuario: ");
-        read_line(name, sizeof(name), false);
+        users_read_line(name, sizeof(name), false);
         kprintf("Contrasena: ");
-        read_line(pass, sizeof(pass), true);
+        users_read_line(pass, sizeof(pass), true);
         struct account *a = find(name);
         /* Si el usuario no existe se calcula igual, para que el tiempo no
          * diga qué nombres existen. */
@@ -506,7 +506,7 @@ void users_cmd_password(void) {
     if (a == NULL) return;
     char pass[USER_PASS_MAX];
     kprintf("Contrasena actual: ");
-    read_line(pass, sizeof(pass), true);
+    users_read_line(pass, sizeof(pass), true);
     bool ok = check_password(a, pass);
     crypto_wipe(pass, sizeof(pass));
     if (!ok) {

@@ -4,6 +4,7 @@
 #define MONE_USERS_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #define USER_NAME_MAX 24   /* Con el '\0'. */
@@ -39,6 +40,9 @@ void users_system_end(void);
 bool users_system_active(void);
 
 /* Comandos de la consola. */
+/* Lee una línea de la consola. secret: muestra '*' en lugar de las letras. */
+void users_read_line(char *buf, size_t size, bool secret);
+
 void users_cmd_list(void);
 void users_cmd_add(char *args);
 void users_cmd_remove(char *args);

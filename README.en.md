@@ -229,7 +229,13 @@ The full plan (architecture, stages, tools, license and comparison with ReactOS 
   - `kernel/src/wpa.c`: WPA2 cryptography (SHA-1, the key from the password with PBKDF2, the connection keys, AES Key Wrap and AES-CCM).
   - Security: the MIC of every handshake message is checked, its counter must always go up, and the cipher in message 3 must be the one the network announced (nobody can downgrade us); protected against KRACK (an installed key is never reset); once keys are installed, anything that arrives unencrypted, altered or replayed is dropped. WEP, WPA1/TKIP, WPA3 and enterprise networks are refused with a clear message.
   - Tests (`make prueba-red`, also in CI): a fake access point written in Python (`pruebas/red/ap.py`, without MONE's code) connects and tries attacks: replayed, altered and unencrypted frames, a replayed message 3, a downgrade attempt, a wrong password, unsupported networks and 4,000 broken frames under AddressSanitizer. The WPA2 crypto tests are in `make prueba-cripto`.
-  - Next: the driver for Intel Wi-Fi cards and the `wifi buscar` and `wifi conectar` commands.
+  - Next: the `wifi buscar` and `wifi conectar` commands, and the driver for Intel Wi-Fi cards.
+- **Wi-Fi, part 2: the `wifi` command and saved networks.**
+  - `wifi buscar` (scan) lists networks (signal, security and whether it is saved), `wifi conectar <network>` (connect) asks for the password without showing it, `wifi desconectar` (disconnect), `wifi guardadas` (saved) and `wifi olvidar <network>` (forget, admins only). At boot MONE joins the saved network with the best signal on its own, and reconnects if it drops.
+  - Passwords are not stored: only each network's key (the WPA2 PMK) is, in `/configuracion/wifi.txt`, which no program can read. It lets you join that network, but the password, which many people reuse elsewhere, cannot be recovered from it. If a network rejects the saved key, MONE waits 5 minutes before trying again.
+  - Network names are shown cleaned up (a name with odd characters cannot mess up the screen).
+  - Tests: `make prueba-red` tests the saved-networks file (round trip, broken lines and 20,000 random files); the boot test checks that `wifi` says clearly when there is no card.
+  - Next: the driver for Intel Wi-Fi cards (it has to be tested on a real laptop).
 
 Next in the plan: more Windows programs and, at the end, MONE 0.1 on USB.
 

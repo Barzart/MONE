@@ -18,6 +18,7 @@
 #include "console.h"
 #include "desktop.h"
 #include "firewall.h"
+#include "wificmd.h"
 #include "cpu.h"
 #include "gdt.h"
 #include "heap.h"
@@ -259,6 +260,7 @@ __attribute__((no_stack_protector)) void kmain(void) {
     net_init();
     users_init();
     firewall_init();
+    wifi_saved_init();
     kprintf("MONE: arranque completo\n");
 
     shell_run();

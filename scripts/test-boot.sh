@@ -30,7 +30,8 @@
 #      también prueba certificados malos y un servidor TLS 1.2; udp.exe usa
 #      UDP contra un eco (scripts/eco-udp.py); web.exe baja por HTTP y HTTPS
 #      con WinHTTP y WinINet (y los certificados malos se rechazan), y
-#      un programa bloqueado con "cortafuegos" no tiene red hasta permitirlo;
+#      un programa bloqueado con "cortafuegos" no tiene red hasta permitirlo,
+#      y el comando "wifi" avisa que no hay tarjeta wifi;
 #      con RED_HOSTIL, un enrutador falso (scripts/red-hostil.py) le manda
 #      paquetes rotos y engañosos y MONE debe aguantarlos,
 #   7. el escritorio: se abre, se arrastra una ventana con el mouse, un clic
@@ -292,6 +293,13 @@ probar() {
             esperar "$log" "'internet' puede usar la red otra vez." || resultado="FALLO (cortafuegos permitir)"
             teclear "$sock" "esperar internet.exe"
             esperar_n "$log" "(internet) termino con codigo 0" 2 || resultado="FALLO (internet.exe no volvio a tener red)"
+        fi
+        if [ "$resultado" = "OK" ]; then
+            # QEMU no imita wifi: el comando lo dice claro y no hay redes guardadas.
+            teclear "$sock" "wifi"
+            esperar "$log" "No hay ninguna tarjeta wifi que MONE sepa manejar." || resultado="FALLO (wifi sin tarjeta)"
+            teclear "$sock" "wifi guardadas"
+            esperar "$log" "No hay redes guardadas." || resultado="FALLO (wifi guardadas)"
         fi
         ;;
     " "*" -nic none"*)
